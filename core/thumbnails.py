@@ -27,7 +27,6 @@ def generate_thumbnail_b64(filepath: str) -> str:
     """Генерира PNG миниатюра (140x84) в base64, четима директно от Tkinter."""
     ext = os.path.splitext(filepath)[1].lower()
 
-    # 1. Кадър от видео чрез OpenCV или FFmpeg
     if ext in VIDEO_EXTS:
         try:
             import cv2
@@ -59,7 +58,6 @@ def generate_thumbnail_b64(filepath: str) -> str:
             except Exception:
                 pass
 
-    # 2. Умалена снимка чрез Pillow
     if ext in IMAGE_EXTS:
         try:
             from PIL import Image

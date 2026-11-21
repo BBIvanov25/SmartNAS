@@ -20,6 +20,11 @@ def get_ram_usage_percent() -> float:
     return min(100.0, (current_ram_used / MAX_RAM_BUFFER) * 100.0)
 
 
+class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass
+
+
 class WeakRouterHandler(BaseHTTPRequestHandler):
     def _safe_path(self, url_path: str):
         rel = urllib.parse.unquote(url_path[len("/files/"):]).lstrip("/")
@@ -112,7 +117,7 @@ class WeakRouterHandler(BaseHTTPRequestHandler):
 
 def start_router_in_background(port: int = 8001):
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", port), WeakRouterHandler)
+        server = QuietThreadingHTTPServer(("127.0.0.1", port), WeakRouterHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         return server
     except OSError:
@@ -121,8 +126,4 @@ def start_router_in_background(port: int = 8001):
 
 if __name__ == "__main__":
     print("Слабият рутер работи самостоятелно на http://127.0.0.1:8001")
-    ThreadingHTTPServer(("127.0.0.1", 8001), WeakRouterHandler).serve_forever()
-
-class QuietThreadingHTTPServer(ThreadingHTTPServer):
-    def handle_error(self, request, client_address):
-        pass
+    QuietThreadingHTTPServer(("127.0.0.1", 8001), WeakRouterHandler).serve_forever()
