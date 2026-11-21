@@ -30,7 +30,7 @@ DANGER_FG = "#f87171"
 class SmartNASExplorer(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("SmartNAS Explorer — Secure file manager")
+        self.title("SmartNAS Explorer")
         self.geometry("1280x760")
         self.minsize(1000, 620)
         self.configure(bg=BG_CANVAS)

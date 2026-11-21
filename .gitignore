@@ -9,3 +9,4 @@ router_usb_disk/
 *.exe
 *.zip
 *.iss
+*.bat

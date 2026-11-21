@@ -43,7 +43,7 @@ def sha256_file(path: str) -> str:
 class TestLabWindow(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Break The System — Test lab (BREAK vs PROVE)")
+        self.title("Demo Test Lab")
         self.geometry("1080x720")
         self.minsize(900, 620)
         self.configure(bg=BG_CANVAS)
