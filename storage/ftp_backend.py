@@ -1,5 +1,5 @@
-import os
 import io
+import time
 import ftplib
 import threading
 from storage.base import StorageBackend
@@ -11,63 +11,189 @@ class FTPStorageBackend(StorageBackend):
         self.port = port
         self.user = user
         self.password = password
-        self.base_dir = base_dir.rstrip("/") or "/"
+        self.base_dir = "/" + base_dir.strip("/") if base_dir.strip("/") else "/"
         self.lock = threading.Lock()
+        self._ftp: ftplib.FTP | None = None
+        self._current_dir: str | None = None
 
-    def _connect(self) -> ftplib.FTP:
+    def _new_connection(self) -> ftplib.FTP:
         ftp = ftplib.FTP()
-        ftp.connect(self.host, self.port, timeout=10)
+        ftp.encoding = "utf-8"
+        ftp.connect(self.host, self.port, timeout=45)
         ftp.login(self.user, self.password)
-        if self.base_dir != "/":
-            ftp.cwd(self.base_dir)
+        ftp.set_pasv(True)
+        self._current_dir = "/"
         return ftp
 
-    def _ensure_dir(self, ftp: ftplib.FTP, folder: str):
-        for part in folder.split("/"):
+    def _get_ftp(self) -> ftplib.FTP:
+        if self._ftp is None:
+            self._ftp = self._new_connection()
+        return self._ftp
+
+    def _reset_conn(self):
+        if self._ftp is not None:
+            try:
+                self._ftp.close()
+            except Exception:
+                pass
+            self._ftp = None
+        self._current_dir = None
+
+    def _full_dir(self, subpath: str = "") -> str:
+        clean_sub = subpath.strip("/")
+        if self.base_dir == "/":
+            return f"/{clean_sub}" if clean_sub else "/"
+        return f"{self.base_dir}/{clean_sub}" if clean_sub else self.base_dir
+
+    def _navigate(self, ftp: ftplib.FTP, folder_path: str, create: bool = False):
+        norm_target = "/" + folder_path.strip("/") if folder_path.strip("/") else "/"
+        if self._current_dir == norm_target:
+            return
+
+        ftp.cwd("/")
+        self._current_dir = "/"
+        for part in norm_target.strip("/").split("/"):
             if not part:
                 continue
             try:
                 ftp.cwd(part)
             except ftplib.error_perm:
-                ftp.mkd(part)
-                ftp.cwd(part)
+                if create:
+                    ftp.mkd(part)
+                    ftp.cwd(part)
+                else:
+                    raise
+            self._current_dir = (self._current_dir.rstrip("/") + "/" + part)
+
+    def _parse_list_lines(self, lines: list[str]) -> list[tuple[str, bool, int]]:
+        """Връща списък от (име, is_dir, size_bytes) от стандартен FTP LIST."""
+        parsed = []
+        for line in lines:
+            name = ""
+            is_dir = False
+            size = -1
+            if "<DIR>" in line:
+                is_dir = True
+                name = line.split("<DIR>", 1)[1].strip()
+            else:
+                parts = line.split(None, 8)
+                if len(parts) >= 9:
+                    name = parts[8].strip()
+                    is_dir = line.startswith("d") or line.startswith("l")
+                    if parts[4].isdigit():
+                        size = int(parts[4])
+            if name and name not in (".", ".."):
+                parsed.append((name, is_dir, size))
+        return parsed
+
+    def list_items(self, subpath: str = "") -> tuple[list[str], list[str]]:
+        with self.lock:
+            target = self._full_dir(subpath)
+            for attempt in range(3):
+                try:
+                    ftp = self._get_ftp()
+                    self._navigate(ftp, target, create=False)
+                    lines: list[str] = []
+                    try:
+                        ftp.retrlines("LIST", lines.append)
+                    except ftplib.error_perm as e:
+                        if "550" in str(e):
+                            return [], []
+                        raise
+
+                    folders, manifests = [], []
+                    for name, is_dir, _ in self._parse_list_lines(lines):
+                        if name.endswith(".chunks"):
+                            continue
+                        if is_dir:
+                            folders.append(name)
+                        elif name.endswith(".manifest.json"):
+                            manifests.append(name)
+
+                    return sorted(folders, key=str.lower), sorted(manifests, key=str.lower)
+                except Exception:
+                    self._reset_conn()
+                    if attempt == 2:
+                        raise
+                    time.sleep(1.5 * (attempt + 1))
+            return [], []
+
+    def list_chunk_sizes(self, folder_path: str) -> dict[str, int]:
+        """Чете размерите на всички съществуващи .part файлове в папката с ЕДНА FTP команда."""
+        with self.lock:
+            target = self._full_dir(folder_path)
+            try:
+                ftp = self._get_ftp()
+                self._navigate(ftp, target, create=False)
+                lines: list[str] = []
+                ftp.retrlines("LIST", lines.append)
+                return {
+                    name: size
+                    for name, is_dir, size in self._parse_list_lines(lines)
+                    if not is_dir and name.endswith(".part")
+                }
+            except ftplib.error_perm:
+                # Папката все още не съществува -> чисто ново качване
+                return {}
+            except Exception:
+                self._reset_conn()
+                return {}
 
     def upload_bytes(self, remote_path: str, data: bytes):
         with self.lock:
-            ftp = self._connect()
-            try:
-                parts = remote_path.strip("/").split("/")
-                self._ensure_dir(ftp, "/".join(parts[:-1]))
-                ftp.storbinary(f"STOR {parts[-1]}", io.BytesIO(data))
-            finally:
-                ftp.quit()
+            full_path = f"{self._full_dir()}/{remote_path.lstrip('/')}".replace("//", "/")
+            parts = full_path.strip("/").split("/")
+            folder = "/".join(parts[:-1])
+            filename = parts[-1]
+
+            # До 4 опита с нарастваща пауза, за да може рутерът да изпразни USB кеша си
+            for attempt in range(4):
+                try:
+                    ftp = self._get_ftp()
+                    self._navigate(ftp, folder, create=True)
+                    ftp.storbinary(f"STOR {filename}", io.BytesIO(data), blocksize=65536)
+                    return
+                except Exception:
+                    self._reset_conn()
+                    if attempt == 3:
+                        raise
+                    time.sleep(2.0 * (attempt + 1))
 
     def download_bytes(self, remote_path: str) -> bytes:
         with self.lock:
-            ftp = self._connect()
-            try:
-                buf = io.BytesIO()
-                ftp.retrbinary(f"RETR {remote_path.lstrip('/')}", buf.write)
-                return buf.getvalue()
-            finally:
-                ftp.quit()
+            full_path = f"{self._full_dir()}/{remote_path.lstrip('/')}".replace("//", "/")
+            parts = full_path.strip("/").split("/")
+            folder = "/".join(parts[:-1])
+            filename = parts[-1]
 
-    def list_manifests(self) -> list:
-        with self.lock:
-            ftp = self._connect()
-            try:
-                return [os.path.basename(i) for i in ftp.nlst() if i.endswith(".manifest.json")]
-            finally:
-                ftp.quit()
+            for attempt in range(4):
+                try:
+                    ftp = self._get_ftp()
+                    self._navigate(ftp, folder, create=False)
+                    buf = io.BytesIO()
+                    ftp.retrbinary(f"RETR {filename}", buf.write, blocksize=65536)
+                    return buf.getvalue()
+                except Exception:
+                    self._reset_conn()
+                    if attempt == 3:
+                        raise
+                    time.sleep(2.0 * (attempt + 1))
+            return b""
 
     def file_size(self, remote_path: str) -> int:
         with self.lock:
-            ftp = self._connect()
+            full_path = f"{self._full_dir()}/{remote_path.lstrip('/')}".replace("//", "/")
+            parts = full_path.strip("/").split("/")
+            folder = "/".join(parts[:-1])
+            filename = parts[-1]
             try:
+                ftp = self._get_ftp()
+                self._navigate(ftp, folder, create=False)
                 ftp.voidcmd("TYPE I")
-                sz = ftp.size(remote_path.lstrip("/"))
+                sz = ftp.size(filename)
                 return sz if sz is not None else -1
-            except Exception:
+            except ftplib.error_perm:
                 return -1
-            finally:
-                ftp.quit()
+            except Exception:
+                self._reset_conn()
+                return -1
