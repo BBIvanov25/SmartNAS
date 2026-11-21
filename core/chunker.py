@@ -24,12 +24,14 @@ class SmartTransferEngine:
         filepath: str,
         chunk_size: int = 1024 * 1024,
         on_progress: Optional[Callable[[float, int, str], None]] = None,
+        remote_dir: str = "",
     ) -> FileManifest:
         self.cancel_flag = False
         filename = os.path.basename(filepath)
         total_size = os.path.getsize(filepath)
         total_chunks = max(1, math.ceil(total_size / chunk_size))
         folder_name = f"{filename}.chunks"
+        prefix = f"{remote_dir.strip('/')}/" if remote_dir.strip("/") else ""
 
         full_hash = hashlib.sha256()
         chunks_meta = []
@@ -43,7 +45,7 @@ class SmartTransferEngine:
                 full_hash.update(chunk)
                 c_hash = sha256_bytes(chunk)
                 chunk_name = f"chunk_{idx:04d}.part"
-                remote_path = f"{folder_name}/{chunk_name}"
+                remote_path = f"{prefix}{folder_name}/{chunk_name}"
 
                 if self.backend.file_size(remote_path) == len(chunk):
                     rtt_ms = 0
@@ -76,7 +78,7 @@ class SmartTransferEngine:
             thumbnail_b64=generate_thumbnail_b64(filepath),
             archive_contents=inspect_archive_entries(filepath),
         )
-        self.backend.upload_bytes(f"{filename}.manifest.json", manifest.to_bytes())
+        self.backend.upload_bytes(f"{prefix}{filename}.manifest.json", manifest.to_bytes())
         return manifest
 
     def download_and_reassemble(
@@ -84,10 +86,12 @@ class SmartTransferEngine:
         manifest: FileManifest,
         save_path: str,
         on_progress: Optional[Callable[[float, int, str], None]] = None,
+        remote_dir: str = "",
     ):
         self.cancel_flag = False
         assembled_hash = hashlib.sha256()
         total = len(manifest.chunks)
+        prefix = f"{remote_dir.strip('/')}/" if remote_dir.strip("/") else ""
 
         with open(save_path, "wb") as out:
             for idx, ch in enumerate(manifest.chunks):
@@ -95,7 +99,7 @@ class SmartTransferEngine:
                     raise InterruptedError("Изтеглянето е прекъснато.")
 
                 t0 = time.time()
-                data = self.backend.download_bytes(f"{manifest.chunks_folder}/{ch['name']}")
+                data = self.backend.download_bytes(f"{prefix}{manifest.chunks_folder}/{ch['name']}")
                 rtt_ms = int((time.time() - t0) * 1000)
 
                 if sha256_bytes(data) != ch["sha256"]:

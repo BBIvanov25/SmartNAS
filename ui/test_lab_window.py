@@ -69,7 +69,6 @@ class TestLabWindow(tk.Tk):
         ttk.Label(main, text="BREAK THE SYSTEM — Стрес-тест на домашен рутер (16 MB RAM)", style="Title.TLabel").pack(anchor="w")
         ttk.Label(main, text="Един и същ опит (32 MB видео + паралелно отваряне на папки от телефон) преди и след решението").pack(anchor="w", pady=(0, 12))
 
-        # Индикатор за RAM буфера на рутера
         ram_card = ttk.Frame(main, style="Card.TFrame", padding=12)
         ram_card.pack(fill="x", pady=(0, 10))
         self.ram_lbl = ttk.Label(ram_card, text="Заетост на буферната памет на рутера: 0% (0.0 / 16.0 MB)", style="Card.TLabel")
@@ -77,7 +76,6 @@ class TestLabWindow(tk.Tk):
         self.ram_bar = ttk.Progressbar(ram_card, maximum=100)
         self.ram_bar.pack(fill="x", pady=(6, 0))
 
-        # Бутони за управление
         btn_row = ttk.Frame(main)
         btn_row.pack(fill="x", pady=(0, 10))
 
@@ -101,7 +99,6 @@ class TestLabWindow(tk.Tk):
             command=self._clear_logs
         ).pack(side="right")
 
-        # Таблица с резултати „Преди / След“
         cols = ("metric", "before", "after")
         self.tree = ttk.Treeview(main, columns=cols, show="headings", height=4)
         self.tree.heading("metric", text="Измерен показател")
@@ -119,7 +116,6 @@ class TestLabWindow(tk.Tk):
             "status": self.tree.insert("", "end", values=("Краен резултат от опита", "—", "—")),
         }
 
-        # Детайлна лог конзола с цветови тагове
         log_frame = ttk.Frame(main)
         log_frame.pack(fill="both", expand=True)
 
@@ -132,7 +128,6 @@ class TestLabWindow(tk.Tk):
         self.log_box.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
-        # Цветове за различните събития в лога
         self.log_box.tag_config("TIME", foreground="#6e7681")
         self.log_box.tag_config("INFO", foreground="#8b949e")
         self.log_box.tag_config("STEP", foreground="#58a6ff", font=("Consolas", 9, "bold"))
@@ -155,12 +150,14 @@ class TestLabWindow(tk.Tk):
 
     def _log(self, tag: str, msg: str):
         ts = f"[{time.strftime('%H:%M:%S')}.{int((time.time() % 1) * 1000):03d}] "
+
         def add():
             self.log_box.configure(state="normal")
             self.log_box.insert("end", ts, "TIME")
             self.log_box.insert("end", f"[{tag}] {msg}\n", tag)
             self.log_box.see("end")
             self.log_box.configure(state="disabled")
+
         self.after(0, add)
 
     def _set_buttons_state(self, running: bool):
@@ -176,6 +173,7 @@ class TestLabWindow(tk.Tk):
             vals = list(self.tree.item(self.rows[row_key], "values"))
             vals[col_idx] = value
             self.tree.item(self.rows[row_key], values=vals)
+
         self.after(0, upd)
 
     def _test_folder_browse(self, label: str) -> str:
@@ -192,9 +190,6 @@ class TestLabWindow(tk.Tk):
             self._log("ERROR", f"{label}: TIMEOUT след {elapsed_ms} ms! Рутерът е блокиран ({type(e).__name__}).")
             return f"TIMEOUT ({elapsed_ms} ms)"
 
-    # =================================================================
-    # ЕТАП 1: BREAK (Директно качване на 32 MB без раздробяване)
-    # =================================================================
     def run_break_test(self):
         if self.is_running:
             return
@@ -231,7 +226,7 @@ class TestLabWindow(tk.Tk):
                 except (urllib.error.URLError, OSError) as e:
                     self._log("ERROR", f"[ROUTER] ПРИНУДИТЕЛНО ПРЕКЪСВАНЕ НА ВРЪЗКАТА -> {e}")
 
-                time.sleep(1.5)  # Изчакваме телефонната заявка да приключи своя timeout отчет
+                time.sleep(1.5)
 
                 broken_path = os.path.join(STORAGE_DIR, "broken_direct.mp4")
                 saved_bytes = os.path.getsize(broken_path) if os.path.exists(broken_path) else 0
@@ -253,9 +248,6 @@ class TestLabWindow(tk.Tk):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    # =================================================================
-    # ЕТАП 2: PROVE (Качване през SmartNAS с 1 MB чънкове и SHA-256)
-    # =================================================================
     def run_prove_test(self):
         if self.is_running:
             return
@@ -280,7 +272,6 @@ class TestLabWindow(tk.Tk):
                 def on_chunk_progress(pct: float, rtt_ms: int, status: str):
                     rtts.append(rtt_ms)
                     chunk_num = round((pct / 100.0) * 32)
-                    # Логваме детайлно на всеки 4-ти чънк, за да е прегледно за журито
                     if chunk_num in (1, 4, 8, 12, 16, 20, 24, 28, 32):
                         self._log(
                             "INFO",
