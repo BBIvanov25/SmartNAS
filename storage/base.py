@@ -5,6 +5,10 @@ class StorageBackend:
     def download_bytes(self, remote_path: str) -> bytes:
         raise NotImplementedError
 
+    def delete_path(self, remote_path: str):
+        """Delete a file or recursively delete a folder."""
+        raise NotImplementedError
+
     def list_items(self, subpath: str = "") -> tuple[list[str], list[str]]:
         raise NotImplementedError
 

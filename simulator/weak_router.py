@@ -1,5 +1,6 @@
 import os
 import json
+import shutil
 import time
 import threading
 import urllib.parse
@@ -110,6 +111,28 @@ class WeakRouterHandler(BaseHTTPRequestHandler):
         finally:
             with ram_lock:
                 current_ram_used = max(0, current_ram_used - length)
+
+    def do_DELETE(self):
+        if not self.path.startswith("/files/"):
+            self._send_bytes(400, b"Bad request")
+            return
+
+        fp = self._safe_path(self.path)
+        if not fp:
+            self._send_bytes(403, b"Invalid path")
+            return
+        if not os.path.exists(fp):
+            self._send_bytes(404, b"Path not found")
+            return
+
+        try:
+            if os.path.isdir(fp):
+                shutil.rmtree(fp)
+            else:
+                os.remove(fp)
+            self._send_bytes(200, b"OK")
+        except Exception as e:
+            self._send_bytes(500, str(e).encode("utf-8"))
 
     def log_message(self, format, *args):
         pass

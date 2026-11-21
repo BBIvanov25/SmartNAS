@@ -62,6 +62,7 @@ class SmartNASExplorer(tk.Tk):
 
         ttk.Button(top_bar, text="⬆ Upload files", command=self.upload_dialog).pack(side="left", padx=(0, 6))
         ttk.Button(top_bar, text="⬇ Download selected", command=self.download_selected).pack(side="left", padx=(0, 6))
+        ttk.Button(top_bar, text="🗑 Delete selected", command=self.delete_selected).pack(side="left", padx=(0, 6))
         ttk.Button(top_bar, text="↻ Refresh", command=self.refresh_files).pack(side="left", padx=(0, 12))
 
         ttk.Label(top_bar, text="Upload part size:", style="Bar.TLabel").pack(side="left")
@@ -435,6 +436,64 @@ class SmartNASExplorer(tk.Tk):
                 self.after(0, lambda msg=err_msg: messagebox.showerror("Transfer error", msg))
             finally:
                 self.after(0, lambda: self.btn_cancel.configure(state="disabled"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def delete_selected(self):
+        if not self.selected_manifest:
+            messagebox.showinfo("Select a file", "Select a file in the main window to delete it.")
+            return
+
+        m = self.selected_manifest
+        confirmed = messagebox.askyesno(
+            "Delete file",
+            f"Delete '{m.original_filename}' and all of its stored parts?",
+            icon="warning",
+        )
+        if not confirmed:
+            return
+
+        backend = self._get_backend()
+        target_dir = self.current_subpath
+        prefix = f"{target_dir.strip('/')}/" if target_dir.strip("/") else ""
+        chunks_prefix = f"{prefix}{m.chunks_folder}"
+        manifest_path = f"{prefix}{m.original_filename}.manifest.json"
+        total_steps = len(m.chunks) + 2
+        self.progress.configure(value=0)
+
+        def worker():
+            completed = 0
+
+            def report_progress(stage: str):
+                percent = completed / total_steps * 100
+                self.after(0, lambda pct=percent, text=stage: (
+                    self.progress.configure(value=pct),
+                    self.status_lbl.configure(text=f"{text} ({pct:.0f}%)"),
+                ))
+
+            try:
+                for chunk in m.chunks:
+                    backend.delete_path(f"{chunks_prefix}/{chunk['name']}")
+                    completed += 1
+                    report_progress(f"Deleting parts for '{m.original_filename}'")
+
+                backend.delete_path(chunks_prefix)
+                completed += 1
+                report_progress("Removing parts folder")
+
+                backend.delete_path(manifest_path)
+                completed += 1
+                report_progress("Removing file manifest")
+                self.after(0, lambda: (
+                    self.status_lbl.configure(text=f"Deleted '{m.original_filename}'."),
+                    self.refresh_files(),
+                ))
+            except Exception as e:
+                err_msg = str(e)
+                self.after(0, lambda msg=err_msg: (
+                    self.status_lbl.configure(text=f"Delete failed: {msg}"),
+                    messagebox.showerror("Delete failed", msg),
+                ))
 
         threading.Thread(target=worker, daemon=True).start()
 

@@ -40,6 +40,10 @@ class DemoHTTPBackend(StorageBackend):
     def download_bytes(self, remote_path: str) -> bytes:
         return urllib.request.urlopen(self._file_url(remote_path), timeout=15).read()
 
+    def delete_path(self, remote_path: str):
+        req = urllib.request.Request(self._file_url(remote_path), method="DELETE")
+        urllib.request.urlopen(req, timeout=15)
+
     def file_size(self, remote_path: str) -> int:
         try:
             return len(self.download_bytes(remote_path))

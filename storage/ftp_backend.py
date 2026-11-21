@@ -180,6 +180,64 @@ class FTPStorageBackend(StorageBackend):
                     time.sleep(2.0 * (attempt + 1))
             return b""
 
+    def delete_path(self, remote_path: str):
+        with self.lock:
+            full_path = f"{self._full_dir()}/{remote_path.lstrip('/')}".replace("//", "/")
+            for attempt in range(4):
+                try:
+                    ftp = self._get_ftp()
+                    norm_path = "/" + full_path.strip("/")
+
+                    try:
+                        ftp.cwd(norm_path)
+                        is_dir = True
+                    except ftplib.error_perm:
+                        is_dir = False
+
+                    if is_dir:
+                        self._delete_ftp_directory(ftp, norm_path)
+                    else:
+                        parts = norm_path.strip("/").split("/")
+                        folder = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
+                        filename = parts[-1]
+                        self._navigate(ftp, folder, create=False)
+                        ftp.delete(filename)
+                    return
+                except ftplib.error_perm as e:
+                    if "550" in str(e):
+                        raise FileNotFoundError(remote_path)
+                    self._reset_conn()
+                    if attempt == 3:
+                        raise
+                    time.sleep(1.5 * (attempt + 1))
+                except Exception:
+                    self._reset_conn()
+                    if attempt == 3:
+                        raise
+                    time.sleep(1.5 * (attempt + 1))
+
+    def _delete_ftp_directory(self, ftp: ftplib.FTP, folder_path: str):
+        self._navigate(ftp, folder_path, create=False)
+        lines: list[str] = []
+        ftp.retrlines("LIST", lines.append)
+
+        for name, is_dir, _ in self._parse_list_lines(lines):
+            if name in (".", ".."):
+                continue
+            if is_dir:
+                self._delete_ftp_directory(ftp, f"{folder_path.rstrip('/')}/{name}")
+            else:
+                ftp.delete(name)
+
+        ftp.cwd("/")
+        self._current_dir = "/"
+        parent = folder_path.rstrip("/")
+        parts = parent.strip("/").split("/")
+        dirname = parts[-1]
+        parent_folder = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
+        self._navigate(ftp, parent_folder, create=False)
+        ftp.rmd(dirname)
+
     def file_size(self, remote_path: str) -> int:
         with self.lock:
             full_path = f"{self._full_dir()}/{remote_path.lstrip('/')}".replace("//", "/")
