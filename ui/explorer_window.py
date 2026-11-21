@@ -15,7 +15,7 @@ from simulator.weak_router import start_router_in_background
 class SmartNASExplorer(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("SmartNAS Explorer — Защитен файлов мениджър")
+        self.title("SmartNAS Explorer — Secure file manager")
         self.geometry("1120x700")
         self.configure(bg="#191919")
 
@@ -60,26 +60,26 @@ class SmartNASExplorer(tk.Tk):
         top_bar = ttk.Frame(self, style="Toolbar.TFrame", padding=(10, 8))
         top_bar.pack(fill="x")
 
-        ttk.Button(top_bar, text="⬆ Качи файл(ове)", command=self.upload_dialog).pack(side="left", padx=(0, 6))
-        ttk.Button(top_bar, text="⬇ Изтегли и сглоби", command=self.download_selected).pack(side="left", padx=(0, 6))
-        ttk.Button(top_bar, text="↻ Обнови", command=self.refresh_files).pack(side="left", padx=(0, 12))
+        ttk.Button(top_bar, text="⬆ Upload files", command=self.upload_dialog).pack(side="left", padx=(0, 6))
+        ttk.Button(top_bar, text="⬇ Download selected", command=self.download_selected).pack(side="left", padx=(0, 6))
+        ttk.Button(top_bar, text="↻ Refresh", command=self.refresh_files).pack(side="left", padx=(0, 12))
 
-        ttk.Label(top_bar, text="Размер на чънк:", style="Bar.TLabel").pack(side="left")
+        ttk.Label(top_bar, text="Upload part size:", style="Bar.TLabel").pack(side="left")
         chunk_box = ttk.Combobox(top_bar, values=["512 KB", "1024 KB", "2048 KB"], width=9, state="readonly")
         chunk_box.current(1)
         chunk_box.bind("<<ComboboxSelected>>", lambda e: self.chunk_kb.set(int(chunk_box.get().split()[0])))
         chunk_box.pack(side="left", padx=(4, 12))
 
-        ttk.Button(top_bar, text="⚙ Настройки на връзката", command=self.open_connection_dialog).pack(side="right")
+        ttk.Button(top_bar, text="⚙ Connection settings", command=self.open_connection_dialog).pack(side="right")
 
         addr_bar = ttk.Frame(self, style="TFrame", padding=(10, 6))
         addr_bar.pack(fill="x")
-        self.btn_up = ttk.Button(addr_bar, text="⬆ Нагоре", command=self._go_up, state="disabled", width=10)
+        self.btn_up = ttk.Button(addr_bar, text="⬆ Up", command=self._go_up, state="disabled", width=10)
         self.btn_up.pack(side="left", padx=(0, 8))
 
-        ttk.Label(addr_bar, text="Адрес:").pack(side="left", padx=(0, 6))
+        ttk.Label(addr_bar, text="Location:").pack(side="left", padx=(0, 6))
         ttk.Entry(addr_bar, textvariable=self.address_var, state="readonly").pack(side="left", fill="x", expand=True, padx=(0, 10))
-        ttk.Label(addr_bar, text="Търсене:").pack(side="left", padx=(0, 4))
+        ttk.Label(addr_bar, text="Search:").pack(side="left", padx=(0, 4))
         search_entry = ttk.Entry(addr_bar, textvariable=self.search_var, width=22)
         search_entry.pack(side="left")
         search_entry.bind("<KeyRelease>", lambda e: self._render_grid())
@@ -91,11 +91,11 @@ class SmartNASExplorer(tk.Tk):
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
 
-        ttk.Label(sidebar, text="УСТРОЙСТВА И ВРЪЗКИ", style="SideTitle.TLabel").pack(anchor="w", pady=(0, 6))
+        ttk.Label(sidebar, text="STORAGE LOCATIONS", style="SideTitle.TLabel").pack(anchor="w", pady=(0, 6))
         for label, mode_val in [
-            ("📁 Мрежова / Локална папка", "FOLDER"),
-            ("🌐 Истински рутер (FTP)", "FTP"),
-            ("🖥 Демо рутер (Хакатон)", "DEMO"),
+            ("📁 Local folder", "FOLDER"),
+            ("🌐 Router (FTP)", "FTP"),
+            ("🖥 Demo router", "DEMO"),
         ]:
             tk.Button(
                 sidebar, text=label, anchor="w", bg="#202020", fg="#e0e0e0",
@@ -104,13 +104,13 @@ class SmartNASExplorer(tk.Tk):
                 command=lambda m=mode_val: self._switch_source(m)
             ).pack(fill="x", pady=1)
 
-        ttk.Label(sidebar, text="ФИЛТЪР ПО ТИП", style="SideTitle.TLabel").pack(anchor="w", pady=(16, 6))
+        ttk.Label(sidebar, text="FILTER BY FILE TYPE", style="SideTitle.TLabel").pack(anchor="w", pady=(16, 6))
         for label, cat in [
-            ("📂 Всички елементи", "all"),
-            ("🎬 Видеа", "video"),
-            ("🖼 Снимки", "image"),
-            ("🗜 Архива (.zip / .rar / .7z)", "archive"),
-            ("📄 Документи и други", "document"),
+            ("📂 All items", "all"),
+            ("🎬 Videos", "video"),
+            ("🖼 Images", "image"),
+            ("🗜 Archives (.zip / .rar / .7z)", "archive"),
+            ("📄 Documents and other files", "document"),
         ]:
             tk.Button(
                 sidebar, text=label, anchor="w", bg="#202020", fg="#e0e0e0",
@@ -136,10 +136,10 @@ class SmartNASExplorer(tk.Tk):
         self.details_pane = ttk.Frame(body, style="Sidebar.TFrame", width=260, padding=12)
         self.details_pane.pack(side="right", fill="y")
         self.details_pane.pack_propagate(False)
-        ttk.Label(self.details_pane, text="ДЕТАЙЛИ ЗА ЕЛЕМЕНТА", style="SideTitle.TLabel").pack(anchor="w")
+        ttk.Label(self.details_pane, text="ITEM DETAILS", style="SideTitle.TLabel").pack(anchor="w")
         self.details_text = tk.Label(
             self.details_pane,
-            text="Двоен клик върху дял/папка\nза отваряне.\n\nКликнете върху файл,\nза да видите SHA-256\nи съдържание на .zip.",
+            text="Double-click a folder\nto open it.\n\nSelect a file to see its\nchecksum and archive\ncontents.",
             bg="#202020", fg="#cccccc", justify="left", anchor="nw", wraplength=235, font=("Segoe UI", 9)
         )
         self.details_text.pack(fill="both", expand=True, pady=(8, 0))
@@ -147,10 +147,10 @@ class SmartNASExplorer(tk.Tk):
         transfer_bar = ttk.Frame(self, style="Toolbar.TFrame", padding=(10, 8))
         transfer_bar.pack(fill="x", side="bottom")
 
-        self.status_lbl = ttk.Label(transfer_bar, text="Готовност", style="Bar.TLabel")
+        self.status_lbl = ttk.Label(transfer_bar, text="Ready", style="Bar.TLabel")
         self.status_lbl.pack(side="left")
 
-        self.btn_cancel = ttk.Button(transfer_bar, text="✕ Прекъсни (Auto-Resume)", command=self._cancel_transfer, state="disabled")
+        self.btn_cancel = ttk.Button(transfer_bar, text="✕ Cancel upload", command=self._cancel_transfer, state="disabled")
         self.btn_cancel.pack(side="right", padx=(8, 0))
 
         self.progress = ttk.Progressbar(transfer_bar, mode="determinate", maximum=100, length=320)
@@ -205,26 +205,26 @@ class SmartNASExplorer(tk.Tk):
 
     def open_connection_dialog(self):
         win = tk.Toplevel(self)
-        win.title("Настройки на връзката")
+        win.title("Connection settings")
         win.geometry("410x310")
         win.configure(bg="#202020")
 
-        ttk.Label(win, text="FTP IP адрес и порт на рутера:", style="Side.TLabel").pack(anchor="w", padx=14, pady=(12, 2))
+        ttk.Label(win, text="Router FTP address and port:", style="Side.TLabel").pack(anchor="w", padx=14, pady=(12, 2))
         row1 = ttk.Frame(win, style="Sidebar.TFrame")
         row1.pack(fill="x", padx=14)
         ttk.Entry(row1, textvariable=self.ftp_host, width=26).pack(side="left", padx=(0, 6))
         ttk.Entry(row1, textvariable=self.ftp_port, width=8).pack(side="left")
 
-        ttk.Label(win, text="FTP Потребител / Парола (оставете празно за anonymous):", style="Side.TLabel").pack(anchor="w", padx=14, pady=(8, 2))
+        ttk.Label(win, text="FTP username / password (leave blank for anonymous):", style="Side.TLabel").pack(anchor="w", padx=14, pady=(8, 2))
         row2 = ttk.Frame(win, style="Sidebar.TFrame")
         row2.pack(fill="x", padx=14)
         ttk.Entry(row2, textvariable=self.ftp_user, width=18).pack(side="left", padx=(0, 6))
         ttk.Entry(row2, textvariable=self.ftp_pass, show="*", width=18).pack(side="left")
 
-        ttk.Label(win, text="Начална FTP папка (по подразбиране /):", style="Side.TLabel").pack(anchor="w", padx=14, pady=(8, 2))
+        ttk.Label(win, text="Starting FTP folder (default: /):", style="Side.TLabel").pack(anchor="w", padx=14, pady=(8, 2))
         ttk.Entry(win, textvariable=self.ftp_base).pack(fill="x", padx=14)
 
-        ttk.Label(win, text="Мрежова или локална папка:", style="Side.TLabel").pack(anchor="w", padx=14, pady=(8, 2))
+        ttk.Label(win, text="Network or local folder:", style="Side.TLabel").pack(anchor="w", padx=14, pady=(8, 2))
         ttk.Entry(win, textvariable=self.local_dir).pack(fill="x", padx=14)
 
         def save_and_reload():
@@ -233,10 +233,10 @@ class SmartNASExplorer(tk.Tk):
             win.destroy()
             self.refresh_files()
 
-        ttk.Button(win, text="Запази и обнови", command=save_and_reload).pack(pady=14)
+        ttk.Button(win, text="Save and refresh", command=save_and_reload).pack(pady=14)
 
     def refresh_files(self):
-        self.status_lbl.configure(text="Зареждане на дяловете, папките и файловете...")
+        self.status_lbl.configure(text="Loading folders and files...")
         sub = self.current_subpath
 
         def worker():
@@ -250,11 +250,11 @@ class SmartNASExplorer(tk.Tk):
                 self.selected_manifest = None
                 self.after(0, self._render_grid)
                 self.after(0, lambda: self.status_lbl.configure(
-                    text=f"Открити {len(folders)} дяла/папки и {len(loaded)} защитени файла."
+                    text=f"Found {len(folders)} folders and {len(loaded)} protected files."
                 ))
             except Exception as e:
                 err_msg = str(e)
-                self.after(0, lambda msg=err_msg: self.status_lbl.configure(text=f"Няма връзка със сториджа: {msg}"))
+                self.after(0, lambda msg=err_msg: self.status_lbl.configure(text=f"Could not connect to storage: {msg}"))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -307,7 +307,7 @@ class SmartNASExplorer(tk.Tk):
             lbl_name = tk.Label(card, text=short_name, bg="#252526", fg="#f0c674", font=("Segoe UI", 9, "bold"))
             lbl_name.pack(pady=(6, 2))
 
-            lbl_meta = tk.Label(card, text="Дял / Папка (Двоен клик)", bg="#252526", fg="#9da5b4", font=("Segoe UI", 8))
+            lbl_meta = tk.Label(card, text="Folder (double-click to open)", bg="#252526", fg="#9da5b4", font=("Segoe UI", 8))
             lbl_meta.pack()
 
             for widget in (card, lbl_img, lbl_name, lbl_meta):
@@ -336,7 +336,7 @@ class SmartNASExplorer(tk.Tk):
             lbl_name.pack(pady=(6, 2))
 
             size_mb = m.total_size / (1024 * 1024)
-            lbl_meta = tk.Label(card, text=f"{size_mb:.1f} MB • {len(m.chunks)} чънка", bg="#252526", fg="#9da5b4", font=("Segoe UI", 8))
+            lbl_meta = tk.Label(card, text=f"{size_mb:.1f} MB • {len(m.chunks)} parts", bg="#252526", fg="#9da5b4", font=("Segoe UI", 8))
             lbl_meta.pack()
 
             for widget in (card, lbl_img, lbl_name, lbl_meta):
@@ -346,32 +346,32 @@ class SmartNASExplorer(tk.Tk):
     def _select_folder(self, folder_name: str):
         self.selected_manifest = None
         self.details_text.configure(
-            text=f"Дял / Папка: {folder_name}\n\nНаправете двоен клик,\nза да влезете вътре и да\nкачвате или сваляте файлове."
+            text=f"Folder: {folder_name}\n\nDouble-click to open it\nand upload or download files."
         )
 
     def _select_manifest(self, m: FileManifest):
         self.selected_manifest = m
         size_mb = m.total_size / (1024 * 1024)
         info = (
-            f"Име: {m.original_filename}\n"
-            f"Тип: {m.category.upper()}\n"
-            f"Размер: {size_mb:.2f} MB\n"
-            f"Парчета: {len(m.chunks)} x {m.chunk_size // 1024} KB\n"
-            f"SHA-256:\n{m.total_sha256[:24]}...\n"
+            f"Name: {m.original_filename}\n"
+            f"Type: {m.category.upper()}\n"
+            f"Size: {size_mb:.2f} MB\n"
+            f"Parts: {len(m.chunks)} x {m.chunk_size // 1024} KB\n"
+            f"SHA-256 checksum:\n{m.total_sha256[:24]}...\n"
         )
         if m.archive_contents:
-            info += "\nСъдържание на архива:\n" + "\n".join(f" • {x}" for x in m.archive_contents[:8])
+            info += "\nArchive contents:\n" + "\n".join(f" • {x}" for x in m.archive_contents[:8])
         self.details_text.configure(text=info)
 
     def upload_dialog(self):
         if self.mode.get() == "FTP" and not self.current_subpath and self.folders:
             messagebox.showinfo(
-                "Изберете дял на диска",
-                f"Намирате се в основната директория на рутера.\nОтворете с двоен клик някой от дяловете ({', '.join(self.folders)}), преди да качите файл."
+                "Choose a folder",
+                f"You are at the router root.\nDouble-click one of these folders ({', '.join(self.folders)}) before uploading."
             )
             return
 
-        files = filedialog.askopenfilenames(title="Изберете файлове или архиви за качване")
+        files = filedialog.askopenfilenames(title="Choose files to upload")
         if not files:
             return
         self.btn_cancel.configure(state="normal")
@@ -389,10 +389,10 @@ class SmartNASExplorer(tk.Tk):
                         remote_dir=target_dir,
                         on_progress=lambda pct, rtt, st, n=name: self.after(0, lambda: (
                             self.progress.configure(value=pct),
-                            self.status_lbl.configure(text=f"Качване на {n}: {pct:.0f}% | Рутер: {rtt} ms | {st}")
+                            self.status_lbl.configure(text=f"Uploading {n}: {pct:.0f}% | Router: {rtt} ms | {st}")
                         ))
                     )
-                self.after(0, lambda: self.status_lbl.configure(text="Всички файлове са качени защитено!"))
+                self.after(0, lambda: self.status_lbl.configure(text="All files uploaded successfully."))
                 self.refresh_files()
             except Exception as e:
                 err_msg = str(e)
@@ -404,10 +404,10 @@ class SmartNASExplorer(tk.Tk):
 
     def download_selected(self):
         if not self.selected_manifest:
-            messagebox.showinfo("Избор", "Кликнете върху файл от прозореца, за да го изтеглите.")
+            messagebox.showinfo("Select a file", "Select a file in the main window to download it.")
             return
         m = self.selected_manifest
-        save_path = filedialog.asksaveasfilename(title="Запази сглобения файл", initialfile=m.original_filename)
+        save_path = filedialog.asksaveasfilename(title="Save downloaded file", initialfile=m.original_filename)
         if not save_path:
             return
 
@@ -427,12 +427,12 @@ class SmartNASExplorer(tk.Tk):
                     ))
                 )
                 self.after(0, lambda: (
-                    self.status_lbl.configure(text="Файлът е сглобен успешно с 100% валиден SHA-256!"),
-                    messagebox.showinfo("Готово", f"'{m.original_filename}' е възстановен и проверен!")
+                    self.status_lbl.configure(text="File downloaded and verified successfully."),
+                    messagebox.showinfo("Download complete", f"'{m.original_filename}' was restored and verified.")
                 ))
             except Exception as e:
                 err_msg = str(e)
-                self.after(0, lambda msg=err_msg: messagebox.showerror("Грешка", msg))
+                self.after(0, lambda msg=err_msg: messagebox.showerror("Transfer error", msg))
             finally:
                 self.after(0, lambda: self.btn_cancel.configure(state="disabled"))
 

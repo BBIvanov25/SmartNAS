@@ -6,7 +6,7 @@ _ICON_PPM_CACHE: dict[str, bytes | None] = {}
 
 
 def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes | None:
-    """Извлича истинската икона от Windows за дадено разширение (напр. '.zip') като PPM изображение."""
+    """Extract the Windows icon for a file extension (for example, '.zip') as PPM."""
     if sys.platform != "win32":
         return None
 
@@ -110,7 +110,7 @@ def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes 
         bmi = BITMAPINFO()
         bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
         bmi.bmiHeader.biWidth = width
-        bmi.bmiHeader.biHeight = -height  # top-down изображение
+        bmi.bmiHeader.biHeight = -height  # top-down image
         bmi.bmiHeader.biPlanes = 1
         bmi.bmiHeader.biBitCount = 32
         bmi.bmiHeader.biCompression = 0  # BI_RGB
@@ -122,7 +122,7 @@ def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes 
             if not hbm or not bits_ptr.value:
                 return None
 
-            # Запълваме фона с цвета на картата (#252526 в BGRA)
+            # Fill the background with the card color (#252526 in BGRA).
             bg_fill = b"\x26\x25\x25\xff" * (width * height)
             ctypes.memmove(bits_ptr.value, bg_fill, len(bg_fill))
 
@@ -143,7 +143,7 @@ def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes 
             raw = ctypes.string_at(bits_ptr.value, width * height * 4)
             gdi32.SelectObject(hdc_mem, old_bm)
 
-            # Преобразуване BGRA -> RGB (PPM P6 се чете директно от Tkinter без Pillow)
+            # Convert BGRA to RGB; Tkinter reads PPM P6 directly without Pillow.
             rgb = bytearray(width * height * 3)
             rgb[0::3] = raw[2::4]
             rgb[1::3] = raw[1::4]
@@ -162,7 +162,7 @@ def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes 
         return None 
 
 def get_windows_folder_icon_ppm(width: int = 140, height: int = 84) -> bytes | None:
-    """Извлича истинската системна икона на Windows за папка / дял на диск."""
+    """Extract the Windows system icon for a folder or disk volume."""
     if sys.platform != "win32":
         return None
 

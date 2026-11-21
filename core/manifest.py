@@ -37,7 +37,7 @@ class FileManifest:
 
 
 def inspect_archive_entries(filepath: str) -> List[str]:
-    """Чете списъка с файлове в .zip архив за преглед без изтегляне."""
+    """Read the file list in a .zip archive without downloading it."""
     if os.path.splitext(filepath)[1].lower() == ".zip" and zipfile.is_zipfile(filepath):
         try:
             with zipfile.ZipFile(filepath, "r") as zf:

@@ -66,7 +66,7 @@ class FTPStorageBackend(StorageBackend):
             self._current_dir = (self._current_dir.rstrip("/") + "/" + part)
 
     def _parse_list_lines(self, lines: list[str]) -> list[tuple[str, bool, int]]:
-        """Връща списък от (име, is_dir, size_bytes) от стандартен FTP LIST."""
+        """Return (name, is_dir, size_bytes) entries from a standard FTP LIST."""
         parsed = []
         for line in lines:
             name = ""
@@ -119,7 +119,7 @@ class FTPStorageBackend(StorageBackend):
             return [], []
 
     def list_chunk_sizes(self, folder_path: str) -> dict[str, int]:
-        """Чете размерите на всички съществуващи .part файлове в папката с ЕДНА FTP команда."""
+        """Read all existing .part file sizes with one FTP command."""
         with self.lock:
             target = self._full_dir(folder_path)
             try:
@@ -133,7 +133,7 @@ class FTPStorageBackend(StorageBackend):
                     if not is_dir and name.endswith(".part")
                 }
             except ftplib.error_perm:
-                # Папката все още не съществува -> чисто ново качване
+                # The folder does not exist yet, so this is a fresh upload.
                 return {}
             except Exception:
                 self._reset_conn()
@@ -146,7 +146,7 @@ class FTPStorageBackend(StorageBackend):
             folder = "/".join(parts[:-1])
             filename = parts[-1]
 
-            # До 4 опита с нарастваща пауза, за да може рутерът да изпразни USB кеша си
+            # Retry up to four times with an increasing pause so the router can flush its USB cache.
             for attempt in range(4):
                 try:
                     ftp = self._get_ftp()

@@ -13,7 +13,7 @@ class StorageBackend:
         return manifests
 
     def list_chunk_sizes(self, folder_path: str) -> dict[str, int]:
-        """Връща {chunk_name: size_in_bytes} за Auto-Resume с една заявка."""
+        """Return {chunk_name: size_in_bytes} for auto-resume in one request."""
         return {}
 
     def file_size(self, remote_path: str) -> int:

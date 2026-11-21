@@ -6,8 +6,8 @@ import urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 STORAGE_DIR = "./router_usb_disk"
-MAX_RAM_BUFFER = 16 * 1024 * 1024  # 16 MB лимит на рутера
-USB_WRITE_SPEED = 8 * 1024 * 1024  # 8 MB/s скорост на USB диска
+MAX_RAM_BUFFER = 16 * 1024 * 1024  # 16 MB router limit
+USB_WRITE_SPEED = 8 * 1024 * 1024  # 8 MB/s USB disk speed
 
 os.makedirs(STORAGE_DIR, exist_ok=True)
 ram_lock = threading.Lock()
@@ -125,5 +125,5 @@ def start_router_in_background(port: int = 8001):
 
 
 if __name__ == "__main__":
-    print("Слабият рутер работи самостоятелно на http://127.0.0.1:8001")
+    print("Weak router simulator is running at http://127.0.0.1:8001")
     QuietThreadingHTTPServer(("127.0.0.1", 8001), WeakRouterHandler).serve_forever()

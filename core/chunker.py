@@ -34,7 +34,7 @@ class SmartTransferEngine:
         prefix = f"{remote_dir.strip('/')}/" if remote_dir.strip("/") else ""
         remote_chunks_dir = f"{prefix}{folder_name}"
 
-        # Една проверка за Auto-Resume вместо хиляди SIZE заявки
+        # One check for auto-resume instead of thousands of SIZE requests.
         existing_chunks = self.backend.list_chunk_sizes(remote_chunks_dir)
 
         full_hash = hashlib.sha256()
@@ -43,7 +43,7 @@ class SmartTransferEngine:
         with open(filepath, "rb") as f:
             for idx in range(total_chunks):
                 if self.cancel_flag:
-                    raise InterruptedError("Качването е прекъснато! Качените парчета остават за Auto-Resume.")
+                    raise InterruptedError("Upload cancelled. Completed parts are kept for auto-resume.")
 
                 chunk = f.read(chunk_size)
                 full_hash.update(chunk)
@@ -59,24 +59,24 @@ class SmartTransferEngine:
 
                 if already_uploaded:
                     rtt_ms = 0
-                    status = "Auto-Resume (прескочено)"
+                    status = "Auto-resume (already uploaded)"
                 else:
                     t0 = time.time()
                     self.backend.upload_bytes(remote_path, chunk)
                     rtt = time.time() - t0
                     rtt_ms = int(rtt * 1000)
 
-                    # Адаптивен Backpressure: дава време на USB кеша на рутера да се изпразни
+                    # Adaptive backpressure gives the router USB cache time to flush.
                     if rtt > 1.5:
                         pause = min(3.0, rtt * 0.4)
-                        status = f"USB Flush пауза ({int(pause * 1000)} ms)"
+                        status = f"USB flush pause ({int(pause * 1000)} ms)"
                         time.sleep(pause)
                     elif rtt > 0.25:
                         pause = min(1.0, rtt * 0.35)
-                        status = f"Backpressure пауза ({int(pause * 1000)} ms)"
+                        status = f"Backpressure pause ({int(pause * 1000)} ms)"
                         time.sleep(pause)
                     else:
-                        status = "Нормален поток"
+                        status = "Normal transfer"
 
                 chunks_meta.append({"index": idx, "name": chunk_name, "sha256": c_hash})
                 if on_progress:
@@ -111,19 +111,19 @@ class SmartTransferEngine:
         with open(save_path, "wb") as out:
             for idx, ch in enumerate(manifest.chunks):
                 if self.cancel_flag:
-                    raise InterruptedError("Изтеглянето е прекъснато.")
+                    raise InterruptedError("Download cancelled.")
 
                 t0 = time.time()
                 data = self.backend.download_bytes(f"{prefix}{manifest.chunks_folder}/{ch['name']}")
                 rtt_ms = int((time.time() - t0) * 1000)
 
                 if sha256_bytes(data) != ch["sha256"]:
-                    raise ValueError(f"Повредено парче {ch['name']} — SHA-256 не съвпада!")
+                    raise ValueError(f"Corrupted part {ch['name']} — SHA-256 does not match.")
 
                 out.write(data)
                 assembled_hash.update(data)
                 if on_progress:
-                    on_progress(((idx + 1) / total) * 100, rtt_ms, f"Сглобяване {idx + 1}/{total}")
+                    on_progress(((idx + 1) / total) * 100, rtt_ms, f"Restoring part {idx + 1}/{total}")
 
         if assembled_hash.hexdigest() != manifest.total_sha256:
-            raise ValueError("Крайният сглобен файл е повреден!")
+            raise ValueError("The restored file is corrupted.")

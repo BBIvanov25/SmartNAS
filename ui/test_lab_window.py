@@ -33,7 +33,7 @@ def sha256_file(path: str) -> str:
 class TestLabWindow(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Break The System — Тестова лаборатория (BREAK vs PROVE)")
+        self.title("Break The System — Test lab (BREAK vs PROVE)")
         self.geometry("940x680")
         self.configure(bg="#121417")
 
@@ -45,9 +45,9 @@ class TestLabWindow(tk.Tk):
 
         self._build_ui()
         self._poll_ram()
-        self._log("INFO", f"Симулаторът е активен на http://127.0.0.1:8001 (Лимит RAM: {MAX_RAM_BUFFER // (1024*1024)} MB, USB скорост: {USB_WRITE_SPEED // (1024*1024)} MB/s).")
-        self._log("INFO", f"Тестов файл: '{TEST_FILE}' ({self.original_size:,} байта / {self.original_size / (1024*1024):.1f} MB)")
-        self._log("INFO", f"Оригинален SHA-256: {self.original_sha256}")
+        self._log("INFO", f"Simulator is active at http://127.0.0.1:8001 (RAM limit: {MAX_RAM_BUFFER // (1024*1024)} MB, USB speed: {USB_WRITE_SPEED // (1024*1024)} MB/s).")
+        self._log("INFO", f"Test file: '{TEST_FILE}' ({self.original_size:,} bytes / {self.original_size / (1024*1024):.1f} MB)")
+        self._log("INFO", f"Original SHA-256: {self.original_sha256}")
 
     def _ensure_test_file(self):
         if not os.path.exists(TEST_FILE):
@@ -66,12 +66,12 @@ class TestLabWindow(tk.Tk):
         main = ttk.Frame(self, padding=16)
         main.pack(fill="both", expand=True)
 
-        ttk.Label(main, text="BREAK THE SYSTEM — Стрес-тест на домашен рутер (16 MB RAM)", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(main, text="Един и същ опит (32 MB видео + паралелно отваряне на папки от телефон) преди и след решението").pack(anchor="w", pady=(0, 12))
+        ttk.Label(main, text="BREAK THE SYSTEM — Home router stress test (16 MB RAM)", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(main, text="Compare a direct upload with SmartNAS while another device browses folders.").pack(anchor="w", pady=(0, 12))
 
         ram_card = ttk.Frame(main, style="Card.TFrame", padding=12)
         ram_card.pack(fill="x", pady=(0, 10))
-        self.ram_lbl = ttk.Label(ram_card, text="Заетост на буферната памет на рутера: 0% (0.0 / 16.0 MB)", style="Card.TLabel")
+        self.ram_lbl = ttk.Label(ram_card, text="Router buffer usage: 0% (0.0 / 16.0 MB)", style="Card.TLabel")
         self.ram_lbl.pack(anchor="w")
         self.ram_bar = ttk.Progressbar(ram_card, maximum=100)
         self.ram_bar.pack(fill="x", pady=(6, 0))
@@ -80,40 +80,40 @@ class TestLabWindow(tk.Tk):
         btn_row.pack(fill="x", pady=(0, 10))
 
         self.btn_break = tk.Button(
-            btn_row, text="1. BREAK — Директно качване (Без защита)", bg="#da3633", fg="white",
+            btn_row, text="1. Try direct upload (may fail)", bg="#da3633", fg="white",
             font=("Segoe UI", 10, "bold"), padx=14, pady=8, relief="flat", cursor="hand2",
             command=self.run_break_test
         )
         self.btn_break.pack(side="left", padx=(0, 10))
 
         self.btn_prove = tk.Button(
-            btn_row, text="2. PROVE — Качване през SmartNAS (С чънкове)", bg="#238636", fg="white",
+            btn_row, text="2. Use SmartNAS upload (safe)", bg="#238636", fg="white",
             font=("Segoe UI", 10, "bold"), padx=14, pady=8, relief="flat", cursor="hand2",
             command=self.run_prove_test
         )
         self.btn_prove.pack(side="left", padx=(0, 10))
 
         tk.Button(
-            btn_row, text="Изчисти логовете", bg="#30363d", fg="#e6edf3",
+            btn_row, text="Clear log", bg="#30363d", fg="#e6edf3",
             font=("Segoe UI", 9, "bold"), padx=12, pady=8, relief="flat", cursor="hand2",
             command=self._clear_logs
         ).pack(side="right")
 
         cols = ("metric", "before", "after")
         self.tree = ttk.Treeview(main, columns=cols, show="headings", height=4)
-        self.tree.heading("metric", text="Измерен показател")
-        self.tree.heading("before", text="БЕЗ прототипа (BREAK)")
-        self.tree.heading("after", text="СЪС SmartNAS (PROVE)")
+        self.tree.heading("metric", text="What we measure")
+        self.tree.heading("before", text="Direct upload")
+        self.tree.heading("after", text="SmartNAS upload")
         self.tree.column("metric", width=280)
         self.tree.column("before", width=300)
         self.tree.column("after", width=300)
         self.tree.pack(fill="x", pady=(0, 10))
 
         self.rows = {
-            "ram": self.tree.insert("", "end", values=("Пикова заетост на RAM буфера", "—", "—")),
-            "browse": self.tree.insert("", "end", values=("Отваряне на папки от телефон", "—", "—")),
-            "integrity": self.tree.insert("", "end", values=("Цялост и SHA-256 на диска", "—", "—")),
-            "status": self.tree.insert("", "end", values=("Краен резултат от опита", "—", "—")),
+            "ram": self.tree.insert("", "end", values=("Peak router buffer usage", "—", "—")),
+            "browse": self.tree.insert("", "end", values=("Folder browsing from another device", "—", "—")),
+            "integrity": self.tree.insert("", "end", values=("File integrity and SHA-256", "—", "—")),
+            "status": self.tree.insert("", "end", values=("Overall result", "—", "—")),
         }
 
         log_frame = ttk.Frame(main)
@@ -140,7 +140,7 @@ class TestLabWindow(tk.Tk):
         pct = get_ram_usage_percent()
         used_mb = (pct / 100.0) * (MAX_RAM_BUFFER / (1024 * 1024))
         self.ram_bar.configure(value=pct)
-        self.ram_lbl.configure(text=f"Заетост на буферната памет на рутера: {pct:.0f}% ({used_mb:.1f} / 16.0 MB)")
+        self.ram_lbl.configure(text=f"Router buffer usage: {pct:.0f}% ({used_mb:.1f} / 16.0 MB)")
         self.after(80, self._poll_ram)
 
     def _clear_logs(self):
@@ -177,17 +177,17 @@ class TestLabWindow(tk.Tk):
         self.after(0, upd)
 
     def _test_folder_browse(self, label: str) -> str:
-        self._log("PHONE", f"{label}: Изпращане на GET /list заявка за преглед на папките в рутера...")
+        self._log("PHONE", f"{label}: Sending GET /list to browse router folders...")
         t0 = time.time()
         try:
             res = urllib.request.urlopen("http://127.0.0.1:8001/list", timeout=1.5)
             elapsed_ms = int((time.time() - t0) * 1000)
             payload = res.read().decode("utf-8")
-            self._log("SUCCESS", f"{label}: Папките заредиха мигновено за {elapsed_ms} ms (HTTP 200, {len(payload)} B).")
-            return f"Успех за {elapsed_ms} ms"
+            self._log("SUCCESS", f"{label}: Folders loaded in {elapsed_ms} ms (HTTP 200, {len(payload)} B).")
+            return f"Success in {elapsed_ms} ms"
         except Exception as e:
             elapsed_ms = int((time.time() - t0) * 1000)
-            self._log("ERROR", f"{label}: TIMEOUT след {elapsed_ms} ms! Рутерът е блокиран ({type(e).__name__}).")
+            self._log("ERROR", f"{label}: TIMEOUT after {elapsed_ms} ms. Router is blocked ({type(e).__name__}).")
             return f"TIMEOUT ({elapsed_ms} ms)"
 
     def run_break_test(self):
@@ -198,20 +198,20 @@ class TestLabWindow(tk.Tk):
         def worker():
             try:
                 self._log("STEP", "=================================================================")
-                self._log("STEP", "СТАРТ ЕТАП 1: BREAK — Директен трансфер без буферен контрол")
+                self._log("STEP", "START PHASE 1: BREAK — Direct transfer without buffer control")
                 self._log("STEP", "=================================================================")
-                self._log("INFO", f"[CLIENT] Четене на '{TEST_FILE}' ({self.original_size:,} B) в един цял HTTP PUT поток...")
+                self._log("INFO", f"[CLIENT] Reading '{TEST_FILE}' ({self.original_size:,} B) as one HTTP PUT stream...")
 
                 browse_res = []
                 threading.Thread(
-                    target=lambda: (time.sleep(0.15), browse_res.append(self._test_folder_browse("[Телефон в мрежата]"))),
+                    target=lambda: (time.sleep(0.15), browse_res.append(self._test_folder_browse("[Network device]"))),
                     daemon=True,
                 ).start()
 
                 with open(TEST_FILE, "rb") as f:
                     raw = f.read()
 
-                self._log("WARN", f"[ROUTER] Опит за заделяне на {len(raw)/(1024*1024):.1f} MB RAM буфер при максимален капацитет 16.0 MB (200% претоварване)!")
+                self._log("WARN", f"[ROUTER] Attempting to allocate {len(raw)/(1024*1024):.1f} MB RAM with a 16.0 MB limit (200% overload)!")
                 t_start = time.time()
                 req = urllib.request.Request("http://127.0.0.1:8001/files/broken_direct.mp4", data=raw, method="PUT")
 
@@ -222,9 +222,9 @@ class TestLabWindow(tk.Tk):
                         detail = e.read().decode("utf-8", errors="ignore")
                     except OSError:
                         detail = "507 Router Buffer Overflow - File Corrupted (Socket Reset)"
-                    self._log("ERROR", f"[ROUTER] СРИВ HTTP {e.code} след {(time.time() - t_start)*1000:.0f} ms -> {detail}")
+                    self._log("ERROR", f"[ROUTER] HTTP {e.code} failure after {(time.time() - t_start)*1000:.0f} ms -> {detail}")
                 except (urllib.error.URLError, OSError) as e:
-                    self._log("ERROR", f"[ROUTER] ПРИНУДИТЕЛНО ПРЕКЪСВАНЕ НА ВРЪЗКАТА -> {e}")
+                    self._log("ERROR", f"[ROUTER] CONNECTION CLOSED -> {e}")
 
                 time.sleep(1.5)
 
@@ -234,15 +234,15 @@ class TestLabWindow(tk.Tk):
                 lost_mb = (self.original_size - saved_bytes) / (1024 * 1024)
                 corrupted_sha = sha256_file(broken_path) if saved_bytes > 0 else "N/A"
 
-                self._log("ERROR", f"[DISK AUDIT] Очакван размер: {self.original_size:,} B | Записани на диска: {saved_bytes:,} B ({saved_mb:.1f} MB)")
-                self._log("ERROR", f"[DISK AUDIT] Загубени данни: {lost_mb:.1f} MB ({(lost_mb / 32.0) * 100:.1f}% от файла липсва!)")
-                self._log("ERROR", f"[DISK AUDIT] SHA-256 на диска: {corrupted_sha[:32]}... (НЕСЪВПАДЕНИЕ с оригинала!)")
+                self._log("ERROR", f"[DISK AUDIT] Expected: {self.original_size:,} B | Saved: {saved_bytes:,} B ({saved_mb:.1f} MB)")
+                self._log("ERROR", f"[DISK AUDIT] Data lost: {lost_mb:.1f} MB ({(lost_mb / 32.0) * 100:.1f}% of the file is missing!)")
+                self._log("ERROR", f"[DISK AUDIT] Disk SHA-256: {corrupted_sha[:32]}... (DOES NOT MATCH!)")
 
                 b_txt = browse_res[0] if browse_res else "TIMEOUT (1500 ms)"
-                self._set_cell("ram", 1, "100% (Препълване 32 / 16 MB)")
+                self._set_cell("ram", 1, "100% (32 / 16 MB overflow)")
                 self._set_cell("browse", 1, b_txt)
-                self._set_cell("integrity", 1, f"ПОВРЕДЕН ({saved_mb:.1f} / 32.0 MB)")
-                self._set_cell("status", 1, "Срив на рутера (HTTP 507)")
+                self._set_cell("integrity", 1, f"CORRUPTED ({saved_mb:.1f} / 32.0 MB)")
+                self._set_cell("status", 1, "Router failure (HTTP 507)")
             finally:
                 self._set_buttons_state(False)
 
@@ -256,13 +256,13 @@ class TestLabWindow(tk.Tk):
         def worker():
             try:
                 self._log("STEP", "=================================================================")
-                self._log("STEP", "СТАРТ ЕТАП 2: PROVE — Защитен трансфер през SmartNAS Engine")
+                self._log("STEP", "START PHASE 2: PROVE — Protected transfer with SmartNAS Engine")
                 self._log("STEP", "=================================================================")
-                self._log("INFO", "[SmartNAS] Инициализиране на алгоритъм за нарязване (Chunk Size: 1,048,576 B / 1.0 MB)...")
+                self._log("INFO", "[SmartNAS] Starting protected upload (part size: 1,048,576 B / 1.0 MB)...")
 
                 browse_res = []
                 threading.Thread(
-                    target=lambda: (time.sleep(0.5), browse_res.append(self._test_folder_browse("[Телефон в мрежата]"))),
+                    target=lambda: (time.sleep(0.5), browse_res.append(self._test_folder_browse("[Network device]"))),
                     daemon=True,
                 ).start()
 
@@ -275,7 +275,7 @@ class TestLabWindow(tk.Tk):
                     if chunk_num in (1, 4, 8, 12, 16, 20, 24, 28, 32):
                         self._log(
                             "INFO",
-                            f"[SmartNAS] Чънк #{chunk_num:02d}/32 ({pct:5.1f}%) | RAM буфер: 1.0 MB (6.2%) | RTT: {rtt_ms} ms | {status}",
+                            f"[SmartNAS] Part #{chunk_num:02d}/32 ({pct:5.1f}%) | RAM buffer: 1.0 MB (6.2%) | RTT: {rtt_ms} ms | {status}",
                         )
 
                 engine = SmartTransferEngine(DemoHTTPBackend("http://127.0.0.1:8001"))
@@ -283,16 +283,16 @@ class TestLabWindow(tk.Tk):
                 total_time = time.time() - t_start
                 avg_rtt = sum(rtts) / len(rtts) if rtts else 0
 
-                self._log("SUCCESS", f"[SmartNAS] Всички {len(manifest.chunks)} чънка са записани и хеширани за {total_time:.2f} сек. (среден RTT: {avg_rtt:.1f} ms).")
-                self._log("SUCCESS", f"[ATOMIC COMMIT] Записан индекс '{TEST_FILE}.manifest.json' най-накрая.")
-                self._log("SUCCESS", f"[INTEGRITY OK] Потвърден SHA-256: {manifest.total_sha256[:32]}... (100% съвпадение!)")
+                self._log("SUCCESS", f"[SmartNAS] All {len(manifest.chunks)} parts saved and hashed in {total_time:.2f} sec (average RTT: {avg_rtt:.1f} ms).")
+                self._log("SUCCESS", f"[ATOMIC COMMIT] Index '{TEST_FILE}.manifest.json' saved last.")
+                self._log("SUCCESS", f"[INTEGRITY OK] SHA-256 confirmed: {manifest.total_sha256[:32]}... (100% match!)")
 
                 time.sleep(0.2)
-                b_txt = browse_res[0] if browse_res else "Успех (< 50 ms)"
+                b_txt = browse_res[0] if browse_res else "Success (< 50 ms)"
                 self._set_cell("ram", 2, "~6.2% (1.0 / 16.0 MB)")
                 self._set_cell("browse", 2, b_txt)
-                self._set_cell("integrity", 2, "100% ЗДРАВ (32/32 чънка, SHA-256 OK)")
-                self._set_cell("status", 2, f"Успех за {total_time:.2f} сек.")
+                self._set_cell("integrity", 2, "100% HEALTHY (32/32 parts, SHA-256 OK)")
+                self._set_cell("status", 2, f"Success in {total_time:.2f} sec")
             finally:
                 self._set_buttons_state(False)
 

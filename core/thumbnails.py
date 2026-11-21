@@ -24,7 +24,7 @@ def detect_file_category(filename: str) -> str:
 
 
 def generate_thumbnail_b64(filepath: str) -> str:
-    """Генерира PNG миниатюра (140x84) в base64, четима директно от Tkinter."""
+    """Generate a PNG thumbnail (140x84) as base64 for Tkinter."""
     ext = os.path.splitext(filepath)[1].lower()
 
     if ext in VIDEO_EXTS:
@@ -73,7 +73,7 @@ def generate_thumbnail_b64(filepath: str) -> str:
 
 
 def create_tk_preview(b64_data: str, category: str, ext: str) -> tk.PhotoImage:
-    """1) Стриймнат thumbnail -> 2) Истинска Windows икона -> 3) Резервна цветна карта."""
+    """Use a streamed thumbnail, then a Windows icon, then a color fallback."""
     if b64_data:
         try:
             return tk.PhotoImage(data=b64_data)
