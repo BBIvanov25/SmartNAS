@@ -65,6 +65,22 @@ The application supports three storage modes:
 - Windows shell icons;
 - Threading for non-blocking UI operations.
 
+## Release 1.0.0 - 22 November 2026
+
+This is the first packaged release of SmartNAS. It is available as both a
+Windows installer and standalone portable applications.
+
+### Downloads
+
+| Package | File | Use |
+|---|---|---|
+| Windows installer | [`release/installer/SmartNAS_Drive_Setup_v1.0.exe`](release/installer/SmartNAS_Drive_Setup_v1.0.exe) | Installs SmartNAS Explorer and optionally SmartNAS Test Lab for the current Windows user |
+| Portable Explorer | [`release/portable/SmartNAS_Explorer_Portable.exe`](release/portable/SmartNAS_Explorer_Portable.exe) | Runs SmartNAS Explorer without installing it |
+| Portable Test Lab | [`release/portable/SmartNAS_TestLab_Portable.exe`](release/portable/SmartNAS_TestLab_Portable.exe) | Runs the direct-upload and SmartNAS proof demo without installing it |
+
+The installer and portable executables require Windows 10 or Windows 11. They
+do not require a separate Python installation.
+
 ## Installation and Startup
 
 ### Requirements
