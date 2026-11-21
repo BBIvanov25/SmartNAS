@@ -8,6 +8,7 @@ from core.thumbnails import create_tk_preview
 from storage.ftp_backend import FTPStorageBackend
 from storage.folder_backend import FolderStorageBackend
 from storage.demo_backend import DemoHTTPBackend
+from simulator.weak_router import start_router_in_background
 
 
 class SmartNASExplorer(tk.Tk):
@@ -163,6 +164,8 @@ class SmartNASExplorer(tk.Tk):
         return DemoHTTPBackend("http://127.0.0.1:8001")
 
     def _switch_source(self, mode_val: str, addr: str):
+        if mode_val == "DEMO":
+            start_router_in_background(8001)
         self.mode.set(mode_val)
         self.address_var.set(addr)
         self.refresh_files()
@@ -195,7 +198,8 @@ class SmartNASExplorer(tk.Tk):
                 self.after(0, self._render_grid)
                 self.after(0, lambda: self.status_lbl.configure(text=f"Заредени {len(loaded)} защитени файла."))
             except Exception as e:
-                self.after(0, lambda: self.status_lbl.configure(text=f"Няма връзка със сториджа: {e}"))
+                err_msg = str(e)
+                self.after(0, lambda msg=err_msg: self.status_lbl.configure(text=f"Няма връзка със сториджа: {msg}"))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -276,7 +280,8 @@ class SmartNASExplorer(tk.Tk):
                 self.after(0, lambda: self.status_lbl.configure(text="Всички файлове са качени защитено!"))
                 self.refresh_files()
             except Exception as e:
-                self.after(0, lambda: self.status_lbl.configure(text=str(e)))
+                err_msg = str(e)
+                self.after(0, lambda msg=err_msg: self.status_lbl.configure(text=msg))
             finally:
                 self.after(0, lambda: self.btn_cancel.configure(state="disabled"))
 
@@ -309,7 +314,8 @@ class SmartNASExplorer(tk.Tk):
                     messagebox.showinfo("Готово", f"'{m.original_filename}' е възстановен и проверен!")
                 ))
             except Exception as e:
-                self.after(0, lambda: messagebox.showerror("Грешка", str(e)))
+                err_msg = str(e)
+                self.after(0, lambda msg=err_msg: messagebox.showerror("Грешка", msg))
             finally:
                 self.after(0, lambda: self.btn_cancel.configure(state="disabled"))
 
