@@ -5,3 +5,7 @@ dist/
 *.spec
 router_usb_disk/
 *.mp4
+*.dll
+*.exe
+*.zip
+*.iss

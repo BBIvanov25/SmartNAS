@@ -4,7 +4,7 @@ import time
 import hashlib
 from typing import Callable, Optional
 from core.manifest import FileManifest, inspect_archive_entries
-from core.thumbnails import detect_file_category, generate_thumbnail_b64
+from core.thumbnails import detect_file_category, generate_thumbnail_b64, inspect_media_metadata
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -82,6 +82,7 @@ class SmartTransferEngine:
                 if on_progress:
                     on_progress(((idx + 1) / total_chunks) * 100, rtt_ms, status)
 
+        width, height, duration = inspect_media_metadata(filepath)
         manifest = FileManifest(
             original_filename=filename,
             category=detect_file_category(filename),
@@ -92,6 +93,9 @@ class SmartTransferEngine:
             chunks=chunks_meta,
             thumbnail_b64=generate_thumbnail_b64(filepath),
             archive_contents=inspect_archive_entries(filepath),
+            width=width,
+            height=height,
+            duration_seconds=duration,
         )
         self.backend.upload_bytes(f"{prefix}{filename}.manifest.json", manifest.to_bytes())
         return manifest

@@ -72,6 +72,36 @@ def generate_thumbnail_b64(filepath: str) -> str:
     return ""
 
 
+def inspect_media_metadata(filepath: str) -> tuple[int, int, float]:
+    """Return width, height, and duration for supported images and videos."""
+    ext = os.path.splitext(filepath)[1].lower()
+
+    if ext in IMAGE_EXTS:
+        try:
+            from PIL import Image
+            with Image.open(filepath) as img:
+                width, height = img.size
+                return width, height, 0.0
+        except Exception:
+            return 0, 0, 0.0
+
+    if ext in VIDEO_EXTS:
+        try:
+            import cv2
+            cap = cv2.VideoCapture(filepath)
+            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+            fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
+            frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            cap.release()
+            duration = frame_count / fps if fps > 0 else 0.0
+            return width, height, duration
+        except Exception:
+            return 0, 0, 0.0
+
+    return 0, 0, 0.0
+
+
 def create_tk_preview(b64_data: str, category: str, ext: str) -> tk.PhotoImage:
     """Use a streamed thumbnail, then a Windows icon, then a color fallback."""
     if b64_data:

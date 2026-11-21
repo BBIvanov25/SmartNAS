@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from core.manifest import FileManifest
 from core.chunker import SmartTransferEngine
+from core.thumbnails import create_tk_preview
 from storage.ftp_backend import FTPStorageBackend
 from storage.folder_backend import FolderStorageBackend
 from storage.demo_backend import DemoHTTPBackend
@@ -62,6 +63,7 @@ class SmartNASExplorer(tk.Tk):
         self._style()
         self._build_layout()
         self._sync_sidebar_states()
+        self._clear_details()
         self.after(200, self.refresh_files)
 
     def _style(self):
@@ -362,6 +364,74 @@ class SmartNASExplorer(tk.Tk):
         self.file_tree.pack(side="left", fill="both", expand=True, padx=(6, 0))
         self.tree_scrollbar.pack_forget()
 
+        self._hairline(body, orient="vertical").pack(side="right", fill="y")
+
+        # Right details pane
+        details = ttk.Frame(body, style="Panel.TFrame", width=320, padding=(14, 14))
+        details.pack(side="right", fill="y")
+        details.pack_propagate(False)
+
+        self.preview_border = tk.Frame(
+            details,
+            bg=BG_ELEVATED,
+            width=292,
+            height=176,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        self.preview_border.pack(fill="x", pady=(0, 12))
+        self.preview_border.pack_propagate(False)
+        self.preview_label = tk.Label(
+            self.preview_border,
+            text="Pick an item for more details",
+            bg=BG_ELEVATED,
+            fg=TEXT_MUTED,
+            font=("Segoe UI", 9),
+        )
+        self.preview_label.pack(fill="both", expand=True)
+
+        self.detail_name = ttk.Label(details, text="", style="Panel.TLabel", wraplength=288)
+        self.detail_name.pack(anchor="w", pady=(0, 10))
+
+        self.detail_rows: dict[str, ttk.Label] = {}
+        self.detail_row_widgets: dict[str, ttk.Frame] = {}
+        for key, label in [
+            ("type", "Type"),
+            ("size", "Size"),
+            ("dimensions", "Dimensions"),
+            ("duration", "Duration"),
+            ("chunks", "Chunks"),
+            ("category", "Category"),
+            ("location", "Location"),
+            ("sha256", "SHA-256"),
+        ]:
+            row = ttk.Frame(details, style="Panel.TFrame")
+            row.pack(fill="x", pady=2)
+            ttk.Label(row, text=label, style="Muted.TLabel", width=11).pack(side="left")
+            value = ttk.Label(row, text="—", style="Panel.TLabel", wraplength=195)
+            value.pack(side="left", fill="x", expand=True)
+            self.detail_rows[key] = value
+            self.detail_row_widgets[key] = row
+
+        self.archive_label = ttk.Label(details, text="Archive contents", style="Muted.TLabel")
+        self.archive_label.pack(anchor="w", pady=(10, 4))
+        self.archive_border = tk.Frame(details, bg=BG_CANVAS, highlightbackground=BORDER, highlightthickness=1)
+        self.archive_border.pack(fill="both", expand=True)
+        self.archive_list = tk.Text(
+            self.archive_border,
+            height=5,
+            bg=BG_CANVAS,
+            fg=TEXT_SECONDARY,
+            relief="flat",
+            bd=0,
+            font=("Consolas", 8),
+            padx=8,
+            pady=6,
+            wrap="none",
+            state="disabled",
+        )
+        self.archive_list.pack(fill="both", expand=True)
+
         # 3. Bottom Status & Transfer Bar
         self._hairline(self).pack(fill="x")
         transfer_bar = ttk.Frame(self, style="Panel.TFrame", padding=(14, 7))
@@ -513,6 +583,7 @@ class SmartNASExplorer(tk.Tk):
                 self.manifests = loaded
                 self.selected_manifest = None
                 self.after(0, self._render_grid)
+                self.after(0, self._clear_details)
                 self.after(
                     0,
                     lambda: self.status_lbl.configure(
@@ -620,9 +691,88 @@ class SmartNASExplorer(tk.Tk):
 
     def _select_folder(self, folder_name: str):
         self.selected_manifest = None
+        self._clear_details()
 
     def _select_manifest(self, m: FileManifest):
         self.selected_manifest = m
+        self._show_details(m)
+
+    def _format_size(self, size_bytes: int) -> str:
+        if size_bytes < 1024:
+            return f"{size_bytes} B"
+        if size_bytes < 1024 * 1024:
+            return f"{size_bytes / 1024:.1f} KB"
+        if size_bytes < 1024 * 1024 * 1024:
+            return f"{size_bytes / (1024 * 1024):.2f} MB"
+        return f"{size_bytes / (1024 * 1024 * 1024):.2f} GB"
+
+    def _format_duration(self, duration: float) -> str:
+        if duration <= 0:
+            return "—"
+        total_seconds = int(round(duration))
+        hours, remainder = divmod(total_seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        if hours:
+            return f"{hours}:{minutes:02d}:{seconds:02d}"
+        return f"{minutes}:{seconds:02d}"
+
+    def _set_archive_contents(self, entries: list[str]):
+        self.archive_list.configure(state="normal")
+        self.archive_list.delete("1.0", "end")
+        self.archive_list.insert("1.0", "\n".join(entries) if entries else "No archive entries")
+        self.archive_list.configure(state="disabled")
+
+    def _clear_details(self):
+        self.detail_name.configure(text="")
+        self.detail_name.pack_forget()
+        for value in self.detail_rows.values():
+            value.configure(text="—")
+        for row in self.detail_row_widgets.values():
+            row.pack_forget()
+        self.archive_label.pack_forget()
+        self.archive_border.pack_forget()
+        self.preview_border.pack(fill="x", pady=(0, 12))
+        self.preview_label.configure(image="", text="Pick an item for more details")
+        self.preview_label.image = None
+        self._set_archive_contents([])
+
+    def _show_details(self, m: FileManifest):
+        ext = os.path.splitext(m.original_filename)[1].lower() or "Unknown"
+        self.detail_name.configure(text=m.original_filename)
+        self.detail_name.pack(anchor="w", pady=(0, 10))
+        for row in self.detail_row_widgets.values():
+            row.pack(fill="x", pady=2)
+        self.archive_label.pack(anchor="w", pady=(10, 4))
+        self.archive_border.pack(fill="both", expand=True)
+        self.detail_rows["type"].configure(text=ext.lstrip(".").upper() or "Unknown")
+        self.detail_rows["size"].configure(text=self._format_size(m.total_size))
+        dimensions = f"{m.width} × {m.height}" if m.width and m.height else "Not available"
+        self.detail_rows["dimensions"].configure(text=dimensions)
+        self.detail_rows["duration"].configure(text=self._format_duration(m.duration_seconds))
+        self.detail_rows["chunks"].configure(text=f"{len(m.chunks)} × {m.chunk_size // 1024} KB")
+        self.detail_rows["category"].configure(text=m.category.title())
+        location = self.address_var.get().rstrip("/")
+        self.detail_rows["location"].configure(text=location)
+        self.detail_rows["sha256"].configure(text=m.total_sha256)
+        self._set_archive_contents(m.archive_contents)
+
+        if m.category not in ("image", "video"):
+            preview = create_tk_preview(m.thumbnail_b64, m.category, ext)
+        else:
+            try:
+                preview = tk.PhotoImage(data=m.thumbnail_b64) if m.thumbnail_b64 else None
+            except tk.TclError:
+                preview = None
+            if preview is None:
+                preview = create_tk_preview("", m.category, ext)
+
+        try:
+            preview = preview.zoom(2, 2)
+        except (AttributeError, tk.TclError):
+            pass
+        self.thumb_refs = [preview]
+        self.preview_label.configure(image=preview, text="")
+        self.preview_label.image = preview
 
     def upload_dialog(self):
         if self.mode.get() == "FTP" and not self.current_subpath and self.folders:

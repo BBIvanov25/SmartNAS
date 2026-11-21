@@ -16,6 +16,9 @@ class FileManifest:
     chunks: List[Dict[str, Any]]
     thumbnail_b64: str = ""
     archive_contents: List[str] = field(default_factory=list)
+    width: int = 0
+    height: int = 0
+    duration_seconds: float = 0.0
 
     def to_bytes(self) -> bytes:
         return json.dumps(asdict(self), indent=2, ensure_ascii=False).encode("utf-8")
@@ -33,6 +36,9 @@ class FileManifest:
             chunks=data["chunks"],
             thumbnail_b64=data.get("thumbnail_b64", ""),
             archive_contents=data.get("archive_contents") or [],
+            width=int(data.get("width", 0) or 0),
+            height=int(data.get("height", 0) or 0),
+            duration_seconds=float(data.get("duration_seconds", 0) or 0),
         )
 
 
