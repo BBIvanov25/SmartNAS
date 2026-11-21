@@ -4,20 +4,35 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from core.manifest import FileManifest
 from core.chunker import SmartTransferEngine
-from core.thumbnails import create_tk_preview
-from core.win_icons import get_windows_folder_icon_ppm
 from storage.ftp_backend import FTPStorageBackend
 from storage.folder_backend import FolderStorageBackend
 from storage.demo_backend import DemoHTTPBackend
 from simulator.weak_router import start_router_in_background
+from core.win_icons import get_windows_icon_ppm, get_windows_folder_icon_ppm
+
+# Minimalist Obsidian Palette
+BG_CANVAS = "#09090b"
+BG_PANEL = "#0e0e11"
+BG_ELEVATED = "#141418"
+BG_HOVER = "#1b1b22"
+BG_SELECTED = "#152238"
+BORDER = "#1e1e24"
+TEXT_PRIMARY = "#f4f4f5"
+TEXT_SECONDARY = "#a1a1aa"
+TEXT_MUTED = "#71717a"
+ACCENT = "#3b82f6"
+ACCENT_HOVER = "#2563eb"
+DANGER_BG = "#261316"
+DANGER_FG = "#f87171"
 
 
 class SmartNASExplorer(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("SmartNAS Explorer — Secure file manager")
-        self.geometry("1120x700")
-        self.configure(bg="#191919")
+        self.geometry("1280x760")
+        self.minsize(1000, 620)
+        self.configure(bg=BG_CANVAS)
 
         self.mode = tk.StringVar(value="FOLDER")
         self.current_subpath = ""
@@ -38,124 +53,352 @@ class SmartNASExplorer(tk.Tk):
         self.selected_manifest: FileManifest | None = None
         self.thumb_refs = []
         self.engine: SmartTransferEngine | None = None
+        self.item_map = {}
+        self.tree_icon_refs: list[tk.PhotoImage] = []
+
+        self.source_buttons: dict[str, tuple[tk.Frame, tk.Button, tk.Label]] = {}
+        self.filter_buttons: dict[str, tk.Button] = {}
 
         self._style()
         self._build_layout()
+        self._sync_sidebar_states()
         self.after(200, self.refresh_files)
 
     def _style(self):
         s = ttk.Style(self)
         s.theme_use("clam")
-        s.configure("TFrame", background="#191919")
-        s.configure("Sidebar.TFrame", background="#202020")
-        s.configure("Toolbar.TFrame", background="#252526")
-        s.configure("TLabel", background="#191919", foreground="#f3f3f3", font=("Segoe UI", 10))
-        s.configure("Side.TLabel", background="#202020", foreground="#cccccc", font=("Segoe UI", 10))
-        s.configure("SideTitle.TLabel", background="#202020", foreground="#7a7a7a", font=("Segoe UI", 8, "bold"))
-        s.configure("Bar.TLabel", background="#252526", foreground="#f3f3f3", font=("Segoe UI", 9))
-        s.configure("TButton", font=("Segoe UI", 9, "bold"), padding=5)
-        s.configure("Horizontal.TProgressbar", troughcolor="#2d2d2d", background="#0078d4", thickness=14)
+
+        self.option_add("*TCombobox*Listbox*Background", BG_ELEVATED)
+        self.option_add("*TCombobox*Listbox*Foreground", TEXT_PRIMARY)
+        self.option_add("*TCombobox*Listbox*selectBackground", ACCENT)
+        self.option_add("*TCombobox*Listbox*selectForeground", "#ffffff")
+
+        s.configure("TFrame", background=BG_CANVAS)
+        s.configure("Panel.TFrame", background=BG_PANEL)
+        s.configure("Elevated.TFrame", background=BG_ELEVATED)
+
+        s.configure("TLabel", background=BG_CANVAS, foreground=TEXT_PRIMARY, font=("Segoe UI", 9))
+        s.configure("Panel.TLabel", background=BG_PANEL, foreground=TEXT_SECONDARY, font=("Segoe UI", 9))
+        s.configure("Muted.TLabel", background=BG_PANEL, foreground=TEXT_MUTED, font=("Segoe UI", 8))
+        s.configure("Brand.TLabel", background=BG_PANEL, foreground=TEXT_PRIMARY, font=("Segoe UI", 10, "bold"))
+
+        s.configure(
+            "TButton",
+            background=BG_ELEVATED,
+            foreground=TEXT_PRIMARY,
+            bordercolor=BORDER,
+            lightcolor=BG_ELEVATED,
+            darkcolor=BG_ELEVATED,
+            focuscolor=BG_ELEVATED,
+            relief="flat",
+            borderwidth=1,
+            font=("Segoe UI", 9),
+            padding=(10, 5),
+        )
+        s.map(
+            "TButton",
+            background=[("disabled", BG_PANEL), ("active", BG_HOVER)],
+            foreground=[("disabled", TEXT_MUTED), ("active", TEXT_PRIMARY)],
+            bordercolor=[("active", "#2e2e38")],
+        )
+
+        s.configure(
+            "Accent.TButton",
+            background=ACCENT,
+            foreground="#ffffff",
+            bordercolor=ACCENT,
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            focuscolor=ACCENT,
+            font=("Segoe UI", 9, "bold"),
+            padding=(12, 5),
+        )
+        s.map(
+            "Accent.TButton",
+            background=[("disabled", "#1e3a5f"), ("active", ACCENT_HOVER)],
+            bordercolor=[("active", ACCENT_HOVER)],
+        )
+
+        s.configure(
+            "Danger.TButton",
+            background=DANGER_BG,
+            foreground=DANGER_FG,
+            bordercolor="#3f1d22",
+            lightcolor=DANGER_BG,
+            darkcolor=DANGER_BG,
+            focuscolor=DANGER_BG,
+            padding=(10, 5),
+        )
+        s.map(
+            "Danger.TButton",
+            background=[("disabled", BG_PANEL), ("active", "#3b181d")],
+            foreground=[("disabled", TEXT_MUTED)],
+        )
+
+        s.configure(
+            "TEntry",
+            fieldbackground=BG_CANVAS,
+            foreground=TEXT_PRIMARY,
+            insertcolor=TEXT_PRIMARY,
+            bordercolor=BORDER,
+            lightcolor=BORDER,
+            darkcolor=BORDER,
+            padding=(8, 5),
+        )
+        s.map(
+            "TEntry",
+            fieldbackground=[("readonly", BG_CANVAS)],
+            foreground=[("readonly", TEXT_SECONDARY)],
+            bordercolor=[("focus", ACCENT)],
+        )
+
+        s.configure(
+            "TCombobox",
+            fieldbackground=BG_ELEVATED,
+            background=BG_ELEVATED,
+            foreground=TEXT_PRIMARY,
+            arrowcolor=TEXT_SECONDARY,
+            bordercolor=BORDER,
+            lightcolor=BORDER,
+            darkcolor=BORDER,
+            padding=(6, 4),
+        )
+        s.map(
+            "TCombobox",
+            fieldbackground=[("readonly", BG_ELEVATED)],
+            selectbackground=[("readonly", BG_ELEVATED)],
+            selectforeground=[("readonly", TEXT_PRIMARY)],
+            bordercolor=[("focus", ACCENT)],
+        )
+
+        s.configure(
+            "Treeview",
+            background=BG_CANVAS,
+            fieldbackground=BG_CANVAS,
+            foreground=TEXT_PRIMARY,
+            rowheight=36,
+            borderwidth=0,
+            relief="flat",
+            font=("Segoe UI", 9),
+        )
+        s.configure(
+            "Treeview.Heading",
+            background=BG_CANVAS,
+            foreground=TEXT_MUTED,
+            bordercolor=BORDER,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padding=(8, 6),
+        )
+        s.map("Treeview.Heading", background=[("active", BG_PANEL)], foreground=[("active", TEXT_PRIMARY)])
+        s.map("Treeview", background=[("selected", BG_SELECTED)], foreground=[("selected", "#ffffff")])
+
+        s.configure(
+            "Vertical.TScrollbar",
+            background="#27272e",
+            troughcolor=BG_CANVAS,
+            bordercolor=BG_CANVAS,
+            arrowcolor=BG_CANVAS,
+            relief="flat",
+            width=8,
+        )
+        s.map("Vertical.TScrollbar", background=[("active", "#3f3f4a")])
+
+        s.configure(
+            "Horizontal.TProgressbar",
+            troughcolor="#1c1c22",
+            background=ACCENT,
+            bordercolor=BG_PANEL,
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            thickness=5,
+        )
+
+    def _hairline(self, parent, orient="horizontal"):
+        if orient == "horizontal":
+            return tk.Frame(parent, bg=BORDER, height=1)
+        return tk.Frame(parent, bg=BORDER, width=1)
 
     def _build_layout(self):
-        top_bar = ttk.Frame(self, style="Toolbar.TFrame", padding=(10, 8))
+        # 1. Unified Top Bar
+        top_bar = ttk.Frame(self, style="Panel.TFrame", padding=(14, 10))
         top_bar.pack(fill="x")
 
-        ttk.Button(top_bar, text="⬆ Upload files", command=self.upload_dialog).pack(side="left", padx=(0, 6))
-        ttk.Button(top_bar, text="⬇ Download selected", command=self.download_selected).pack(side="left", padx=(0, 6))
-        ttk.Button(top_bar, text="🗑 Delete selected", command=self.delete_selected).pack(side="left", padx=(0, 6))
-        ttk.Button(top_bar, text="↻ Refresh", command=self.refresh_files).pack(side="left", padx=(0, 12))
+        ttk.Label(top_bar, text="SmartNAS Explorer", style="Brand.TLabel").pack(side="left", padx=(0, 18))
 
-        ttk.Label(top_bar, text="Upload part size:", style="Bar.TLabel").pack(side="left")
-        chunk_box = ttk.Combobox(top_bar, values=["512 KB", "1024 KB", "2048 KB"], width=9, state="readonly")
-        chunk_box.current(1)
-        chunk_box.bind("<<ComboboxSelected>>", lambda e: self.chunk_kb.set(int(chunk_box.get().split()[0])))
-        chunk_box.pack(side="left", padx=(4, 12))
+        self.btn_up = ttk.Button(top_bar, text="↑ Up", command=self._go_up, state="disabled", width=6)
+        self.btn_up.pack(side="left", padx=(0, 6))
 
-        ttk.Button(top_bar, text="⚙ Connection settings", command=self.open_connection_dialog).pack(side="right")
+        addr_entry = ttk.Entry(top_bar, textvariable=self.address_var, state="readonly", font=("Consolas", 9))
+        addr_entry.pack(side="left", fill="x", expand=True, padx=(0, 14))
 
-        addr_bar = ttk.Frame(self, style="TFrame", padding=(10, 6))
-        addr_bar.pack(fill="x")
-        self.btn_up = ttk.Button(addr_bar, text="⬆ Up", command=self._go_up, state="disabled", width=10)
-        self.btn_up.pack(side="left", padx=(0, 8))
+        ttk.Button(top_bar, text="Upload files", style="Accent.TButton", command=self.upload_dialog).pack(
+            side="right", padx=(8, 0)
+        )
+        ttk.Button(top_bar, text="Connection", command=self.open_connection_dialog).pack(side="right")
 
-        ttk.Label(addr_bar, text="Location:").pack(side="left", padx=(0, 6))
-        ttk.Entry(addr_bar, textvariable=self.address_var, state="readonly").pack(side="left", fill="x", expand=True, padx=(0, 10))
-        ttk.Label(addr_bar, text="Search:").pack(side="left", padx=(0, 4))
-        search_entry = ttk.Entry(addr_bar, textvariable=self.search_var, width=22)
-        search_entry.pack(side="left")
-        search_entry.bind("<KeyRelease>", lambda e: self._render_grid())
+        self._hairline(self).pack(fill="x")
 
-        body = ttk.Frame(self)
+        # 2. Main 3-Pane Body
+        body = ttk.Frame(self, style="TFrame")
         body.pack(fill="both", expand=True)
 
-        sidebar = ttk.Frame(body, style="Sidebar.TFrame", width=215, padding=10)
+        # Left Sidebar
+        sidebar = ttk.Frame(body, style="Panel.TFrame", width=232, padding=(12, 16))
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
 
-        ttk.Label(sidebar, text="STORAGE LOCATIONS", style="SideTitle.TLabel").pack(anchor="w", pady=(0, 6))
-        for label, mode_val in [
-            ("📁 Local folder", "FOLDER"),
-            ("🌐 Router (FTP)", "FTP"),
-            ("🖥 Demo router", "DEMO"),
+        ttk.Label(sidebar, text="Storage locations", style="Muted.TLabel").pack(anchor="w", padx=6, pady=(0, 6))
+        for label, mode_val, proto in [
+            ("Local folder", "FOLDER", "LOCAL"),
+            ("Router (FTP)", "FTP", "FTP"),
+            ("Demo router", "DEMO", "SMB"),
         ]:
-            tk.Button(
-                sidebar, text=label, anchor="w", bg="#202020", fg="#e0e0e0",
-                activebackground="#2d2d2d", activeforeground="#ffffff",
-                relief="flat", font=("Segoe UI", 9), padx=6, pady=5,
-                command=lambda m=mode_val: self._switch_source(m)
-            ).pack(fill="x", pady=1)
+            row = tk.Frame(sidebar, bg=BG_PANEL)
+            row.pack(fill="x", pady=1)
+            btn = tk.Button(
+                row,
+                text=label,
+                anchor="w",
+                bg=BG_PANEL,
+                fg=TEXT_SECONDARY,
+                activebackground=BG_HOVER,
+                activeforeground=TEXT_PRIMARY,
+                relief="flat",
+                bd=0,
+                cursor="hand2",
+                font=("Segoe UI", 9),
+                padx=8,
+                pady=6,
+                command=lambda m=mode_val: self._switch_source(m),
+            )
+            btn.pack(side="left", fill="x", expand=True)
+            tag = tk.Label(row, text=proto, bg=BG_PANEL, fg=TEXT_MUTED, font=("Consolas", 8), padx=6)
+            tag.pack(side="right")
+            self.source_buttons[mode_val] = (row, btn, tag)
 
-        ttk.Label(sidebar, text="FILTER BY FILE TYPE", style="SideTitle.TLabel").pack(anchor="w", pady=(16, 6))
+        ttk.Label(sidebar, text="Filter by file type", style="Muted.TLabel").pack(anchor="w", padx=6, pady=(20, 6))
         for label, cat in [
-            ("📂 All items", "all"),
-            ("🎬 Videos", "video"),
-            ("🖼 Images", "image"),
-            ("🗜 Archives (.zip / .rar / .7z)", "archive"),
-            ("📄 Documents and other files", "document"),
+            ("All items", "all"),
+            ("Videos", "video"),
+            ("Images", "image"),
+            ("Archives (.zip / .rar / .7z)", "archive"),
+            ("Documents & other", "document"),
         ]:
-            tk.Button(
-                sidebar, text=label, anchor="w", bg="#202020", fg="#e0e0e0",
-                activebackground="#2d2d2d", activeforeground="#ffffff",
-                relief="flat", font=("Segoe UI", 9), padx=6, pady=4,
-                command=lambda c=cat: (self.filter_cat.set(c), self._render_grid())
-            ).pack(fill="x", pady=1)
+            btn = tk.Button(
+                sidebar,
+                text=label,
+                anchor="w",
+                bg=BG_PANEL,
+                fg=TEXT_SECONDARY,
+                activebackground=BG_HOVER,
+                activeforeground=TEXT_PRIMARY,
+                relief="flat",
+                bd=0,
+                cursor="hand2",
+                font=("Segoe UI", 9),
+                padx=8,
+                pady=6,
+                command=lambda c=cat: self._select_category(c),
+            )
+            btn.pack(fill="x", pady=1)
+            self.filter_buttons[cat] = btn
 
-        center_wrap = ttk.Frame(body)
+        storage_box = ttk.Frame(sidebar, style="Panel.TFrame")
+        storage_box.pack(side="bottom", fill="x", pady=(12, 0))
+        self._hairline(storage_box).pack(fill="x", pady=(0, 10))
+        self.sidebar_storage = ttk.Label(storage_box, text="", style="Muted.TLabel", justify="left")
+        self.sidebar_storage.pack(anchor="w", padx=6)
+
+        self._hairline(body, orient="vertical").pack(side="left", fill="y")
+
+        # Center File Workspace
+        center_wrap = ttk.Frame(body, style="TFrame")
         center_wrap.pack(side="left", fill="both", expand=True)
 
-        self.canvas = tk.Canvas(center_wrap, bg="#191919", highlightthickness=0)
-        scrollbar = ttk.Scrollbar(center_wrap, orient="vertical", command=self.canvas.yview)
-        self.grid_frame = ttk.Frame(self.canvas)
+        list_bar = ttk.Frame(center_wrap, style="TFrame", padding=(14, 8))
+        list_bar.pack(fill="x")
 
-        self.grid_frame.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.create_window((0, 0), window=self.grid_frame, anchor="nw")
-        self.canvas.configure(yscrollcommand=scrollbar.set)
-
-        self.canvas.pack(side="left", fill="both", expand=True, padx=8, pady=8)
-        scrollbar.pack(side="right", fill="y")
-
-        self.details_pane = ttk.Frame(body, style="Sidebar.TFrame", width=260, padding=12)
-        self.details_pane.pack(side="right", fill="y")
-        self.details_pane.pack_propagate(False)
-        ttk.Label(self.details_pane, text="ITEM DETAILS", style="SideTitle.TLabel").pack(anchor="w")
-        self.details_text = tk.Label(
-            self.details_pane,
-            text="Double-click a folder\nto open it.\n\nSelect a file to see its\nchecksum and archive\ncontents.",
-            bg="#202020", fg="#cccccc", justify="left", anchor="nw", wraplength=235, font=("Segoe UI", 9)
+        ttk.Button(list_bar, text="Download", command=self.download_selected).pack(side="left", padx=(0, 6))
+        ttk.Button(list_bar, text="Delete", style="Danger.TButton", command=self.delete_selected).pack(
+            side="left", padx=(0, 6)
         )
-        self.details_text.pack(fill="both", expand=True, pady=(8, 0))
+        ttk.Button(list_bar, text="Refresh", command=self.refresh_files).pack(side="left")
 
-        transfer_bar = ttk.Frame(self, style="Toolbar.TFrame", padding=(10, 8))
+        search_entry = ttk.Entry(list_bar, textvariable=self.search_var, width=22)
+        search_entry.pack(side="right")
+        search_entry.bind("<KeyRelease>", lambda _e: self._render_grid())
+        ttk.Label(list_bar, text="Search", foreground=TEXT_MUTED).pack(side="right", padx=(12, 6))
+
+        chunk_box = ttk.Combobox(list_bar, values=["512 KB", "1024 KB", "2048 KB"], width=9, state="readonly")
+        chunk_box.current(1)
+        chunk_box.bind("<<ComboboxSelected>>", lambda _e: self.chunk_kb.set(int(chunk_box.get().split()[0])))
+        chunk_box.pack(side="right")
+        ttk.Label(list_bar, text="Part size", foreground=TEXT_MUTED).pack(side="right", padx=(0, 6))
+
+        self._hairline(center_wrap).pack(fill="x")
+
+        table_frame = ttk.Frame(center_wrap, style="TFrame")
+        table_frame.pack(fill="both", expand=True)
+
+        columns = ("type", "parts", "size")
+        self.file_tree = ttk.Treeview(
+            table_frame, columns=columns, show=("tree", "headings"), selectmode="browse"
+        )
+        self.file_tree.heading("#0", text="Name", anchor="w")
+        self.file_tree.column("#0", width=340, anchor="w", stretch=True)
+        for col, title, width, anchor in [
+            ("type", "Type", 90, "w"),
+            ("parts", "Parts", 110, "e"),
+            ("size", "Size", 95, "e"),
+        ]:
+            self.file_tree.heading(col, text=title, anchor=anchor)
+            self.file_tree.column(col, width=width, anchor=anchor)
+
+        self.file_tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.file_tree.bind("<Double-1>", self._on_tree_double_click)
+        self.tree_scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.file_tree.yview)
+        self.file_tree.configure(yscrollcommand=self._on_tree_scroll)
+        self.file_tree.pack(side="left", fill="both", expand=True, padx=(6, 0))
+        self.tree_scrollbar.pack_forget()
+
+        # 3. Bottom Status & Transfer Bar
+        self._hairline(self).pack(fill="x")
+        transfer_bar = ttk.Frame(self, style="Panel.TFrame", padding=(14, 7))
         transfer_bar.pack(fill="x", side="bottom")
 
-        self.status_lbl = ttk.Label(transfer_bar, text="Ready", style="Bar.TLabel")
+        self.status_lbl = ttk.Label(transfer_bar, text="Ready", style="Panel.TLabel")
         self.status_lbl.pack(side="left")
 
-        self.btn_cancel = ttk.Button(transfer_bar, text="✕ Cancel upload", command=self._cancel_transfer, state="disabled")
-        self.btn_cancel.pack(side="right", padx=(8, 0))
+        self.btn_cancel = ttk.Button(
+            transfer_bar, text="Cancel upload", command=self._cancel_transfer, state="disabled"
+        )
+        self.btn_cancel.pack(side="right", padx=(10, 0))
 
-        self.progress = ttk.Progressbar(transfer_bar, mode="determinate", maximum=100, length=320)
+        self.progress = ttk.Progressbar(transfer_bar, mode="determinate", maximum=100, length=240)
         self.progress.pack(side="right")
+
+    def _sync_sidebar_states(self):
+        active_mode = self.mode.get()
+        for m, (row, btn, tag) in self.source_buttons.items():
+            is_active = m == active_mode
+            bg = BG_HOVER if is_active else BG_PANEL
+            row.configure(bg=bg)
+            btn.configure(bg=bg, fg=TEXT_PRIMARY if is_active else TEXT_SECONDARY)
+            tag.configure(bg=bg, fg=ACCENT if is_active else TEXT_MUTED)
+
+        active_cat = self.filter_cat.get()
+        for c, btn in self.filter_buttons.items():
+            is_active = c == active_cat
+            btn.configure(
+                bg=BG_HOVER if is_active else BG_PANEL,
+                fg=TEXT_PRIMARY if is_active else TEXT_SECONDARY,
+            )
+
+    def _select_category(self, cat: str):
+        self.filter_cat.set(cat)
+        self._sync_sidebar_states()
+        self._render_grid()
 
     def _update_address_bar(self):
         m = self.mode.get()
@@ -188,6 +431,7 @@ class SmartNASExplorer(tk.Tk):
             start_router_in_background(8001)
         self.mode.set(mode_val)
         self.current_subpath = ""
+        self._sync_sidebar_states()
         self._update_address_bar()
         self.refresh_files()
 
@@ -207,26 +451,40 @@ class SmartNASExplorer(tk.Tk):
     def open_connection_dialog(self):
         win = tk.Toplevel(self)
         win.title("Connection settings")
-        win.geometry("410x310")
-        win.configure(bg="#202020")
+        win.geometry("430x340")
+        win.resizable(False, False)
+        win.configure(bg=BG_PANEL)
+        win.transient(self)
+        win.grab_set()
 
-        ttk.Label(win, text="Router FTP address and port:", style="Side.TLabel").pack(anchor="w", padx=14, pady=(12, 2))
-        row1 = ttk.Frame(win, style="Sidebar.TFrame")
-        row1.pack(fill="x", padx=14)
-        ttk.Entry(row1, textvariable=self.ftp_host, width=26).pack(side="left", padx=(0, 6))
-        ttk.Entry(row1, textvariable=self.ftp_port, width=8).pack(side="left")
+        wrap = ttk.Frame(win, style="Panel.TFrame", padding=18)
+        wrap.pack(fill="both", expand=True)
 
-        ttk.Label(win, text="FTP username / password (leave blank for anonymous):", style="Side.TLabel").pack(anchor="w", padx=14, pady=(8, 2))
-        row2 = ttk.Frame(win, style="Sidebar.TFrame")
-        row2.pack(fill="x", padx=14)
-        ttk.Entry(row2, textvariable=self.ftp_user, width=18).pack(side="left", padx=(0, 6))
-        ttk.Entry(row2, textvariable=self.ftp_pass, show="*", width=18).pack(side="left")
+        ttk.Label(wrap, text="Router FTP address & port", style="Muted.TLabel").pack(anchor="w", pady=(0, 4))
+        row1 = ttk.Frame(wrap, style="Panel.TFrame")
+        row1.pack(fill="x", pady=(0, 10))
+        ttk.Entry(row1, textvariable=self.ftp_host, font=("Consolas", 9)).pack(
+            side="left", fill="x", expand=True, padx=(0, 8)
+        )
+        ttk.Entry(row1, textvariable=self.ftp_port, width=8, font=("Consolas", 9)).pack(side="right")
 
-        ttk.Label(win, text="Starting FTP folder (default: /):", style="Side.TLabel").pack(anchor="w", padx=14, pady=(8, 2))
-        ttk.Entry(win, textvariable=self.ftp_base).pack(fill="x", padx=14)
+        ttk.Label(wrap, text="FTP username & password (blank for anonymous)", style="Muted.TLabel").pack(
+            anchor="w", pady=(0, 4)
+        )
+        row2 = ttk.Frame(wrap, style="Panel.TFrame")
+        row2.pack(fill="x", pady=(0, 10))
+        ttk.Entry(row2, textvariable=self.ftp_user, font=("Consolas", 9)).pack(
+            side="left", fill="x", expand=True, padx=(0, 8)
+        )
+        ttk.Entry(row2, textvariable=self.ftp_pass, show="*", font=("Consolas", 9)).pack(
+            side="right", fill="x", expand=True
+        )
 
-        ttk.Label(win, text="Network or local folder:", style="Side.TLabel").pack(anchor="w", padx=14, pady=(8, 2))
-        ttk.Entry(win, textvariable=self.local_dir).pack(fill="x", padx=14)
+        ttk.Label(wrap, text="Starting FTP folder", style="Muted.TLabel").pack(anchor="w", pady=(0, 4))
+        ttk.Entry(wrap, textvariable=self.ftp_base, font=("Consolas", 9)).pack(fill="x", pady=(0, 10))
+
+        ttk.Label(wrap, text="Network or local folder", style="Muted.TLabel").pack(anchor="w", pady=(0, 4))
+        ttk.Entry(wrap, textvariable=self.local_dir, font=("Consolas", 9)).pack(fill="x", pady=(0, 16))
 
         def save_and_reload():
             self.current_subpath = ""
@@ -234,7 +492,12 @@ class SmartNASExplorer(tk.Tk):
             win.destroy()
             self.refresh_files()
 
-        ttk.Button(win, text="Save and refresh", command=save_and_reload).pack(pady=14)
+        actions = ttk.Frame(wrap, style="Panel.TFrame")
+        actions.pack(fill="x", side="bottom")
+        ttk.Button(actions, text="Save and refresh", style="Accent.TButton", command=save_and_reload).pack(
+            side="right"
+        )
+        ttk.Button(actions, text="Cancel", command=win.destroy).pack(side="right", padx=(0, 8))
 
     def refresh_files(self):
         self.status_lbl.configure(text="Loading folders and files...")
@@ -250,125 +513,122 @@ class SmartNASExplorer(tk.Tk):
                 self.manifests = loaded
                 self.selected_manifest = None
                 self.after(0, self._render_grid)
-                self.after(0, lambda: self.status_lbl.configure(
-                    text=f"Found {len(folders)} folders and {len(loaded)} protected files."
-                ))
+                self.after(
+                    0,
+                    lambda: self.status_lbl.configure(
+                        text=f"Found {len(folders)} folders and {len(loaded)} protected files."
+                    ),
+                )
             except Exception as e:
                 err_msg = str(e)
-                self.after(0, lambda msg=err_msg: self.status_lbl.configure(text=f"Could not connect to storage: {msg}"))
+                self.after(
+                    0, lambda msg=err_msg: self.status_lbl.configure(text=f"Could not connect to storage: {msg}")
+                )
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _create_folder_preview(self) -> tk.PhotoImage:
-        ppm = get_windows_folder_icon_ppm(width=140, height=84)
-        if ppm:
-            try:
-                return tk.PhotoImage(data=ppm)
-            except Exception:
-                pass
-        img = tk.PhotoImage(width=140, height=84)
-        img.put("#2b2b2b", to=(0, 0, 140, 84))
-        img.put("#e3b341", to=(44, 24, 96, 62))
-        return img
-
     def _render_grid(self):
-        for w in self.grid_frame.winfo_children():
-            w.destroy()
-        self.thumb_refs.clear()
-
+        for item in self.file_tree.get_children():
+            self.file_tree.delete(item)
+        self.item_map.clear()
+        self.tree_icon_refs.clear()
         query = self.search_var.get().strip().lower()
         cat = self.filter_cat.get()
 
         visible_folders = [f for f in self.folders if query in f.lower()] if cat == "all" else []
         filtered_files = [
-            m for m in self.manifests
+            m
+            for m in self.manifests
             if (cat == "all" or m.category == cat) and (query in m.original_filename.lower())
         ]
 
-        cols = 3
-        item_idx = 0
-
         for folder_name in visible_folders:
-            r, c = divmod(item_idx, cols)
-            item_idx += 1
-
-            card = tk.Frame(
-                self.grid_frame, bg="#252526", padx=8, pady=8, cursor="hand2",
-                highlightthickness=1, highlightbackground="#3a3d41"
+            iid = f"folder:{folder_name}"
+            self.item_map[iid] = ("folder", folder_name)
+            self.file_tree.insert(
+                "", "end", iid=iid, image=self._tree_icon(folder=True),
+                text=folder_name, values=("Folder", "—", "—"),
             )
-            card.grid(row=r, column=c, padx=8, pady=8, sticky="nsew")
-
-            f_icon = self._create_folder_preview()
-            self.thumb_refs.append(f_icon)
-
-            lbl_img = tk.Label(card, image=f_icon, bg="#252526")
-            lbl_img.pack()
-
-            short_name = folder_name if len(folder_name) <= 24 else folder_name[:21] + "..."
-            lbl_name = tk.Label(card, text=short_name, bg="#252526", fg="#f0c674", font=("Segoe UI", 9, "bold"))
-            lbl_name.pack(pady=(6, 2))
-
-            lbl_meta = tk.Label(card, text="Folder (double-click to open)", bg="#252526", fg="#9da5b4", font=("Segoe UI", 8))
-            lbl_meta.pack()
-
-            for widget in (card, lbl_img, lbl_name, lbl_meta):
-                widget.bind("<Button-1>", lambda e, fn=folder_name: self._select_folder(fn))
-                widget.bind("<Double-Button-1>", lambda e, fn=folder_name: self._open_folder(fn))
 
         for m in filtered_files:
-            r, c = divmod(item_idx, cols)
-            item_idx += 1
-
-            card = tk.Frame(
-                self.grid_frame, bg="#252526", padx=8, pady=8, cursor="hand2",
-                highlightthickness=1, highlightbackground="#333333"
-            )
-            card.grid(row=r, column=c, padx=8, pady=8, sticky="nsew")
-
-            ext = os.path.splitext(m.original_filename)[1].lower() or ".bin"
-            preview = create_tk_preview(m.thumbnail_b64, m.category, ext)
-            self.thumb_refs.append(preview)
-
-            lbl_img = tk.Label(card, image=preview, bg="#252526")
-            lbl_img.pack()
-
-            short_name = m.original_filename if len(m.original_filename) <= 24 else m.original_filename[:21] + "..."
-            lbl_name = tk.Label(card, text=short_name, bg="#252526", fg="#ffffff", font=("Segoe UI", 9, "bold"))
-            lbl_name.pack(pady=(6, 2))
-
             size_mb = m.total_size / (1024 * 1024)
-            lbl_meta = tk.Label(card, text=f"{size_mb:.1f} MB • {len(m.chunks)} parts", bg="#252526", fg="#9da5b4", font=("Segoe UI", 8))
-            lbl_meta.pack()
+            iid = f"file:{m.original_filename}"
+            self.item_map[iid] = ("file", m)
+            self.file_tree.insert(
+                "",
+                "end",
+                iid=iid,
+                image=self._tree_icon(extension=os.path.splitext(m.original_filename)[1]),
+                text=m.original_filename,
+                values=(
+                    m.category.title(),
+                    f"{len(m.chunks)} × {m.chunk_size // 1024} KB",
+                    f"{size_mb:.2f} MB",
+                ),
+            )
 
-            for widget in (card, lbl_img, lbl_name, lbl_meta):
-                widget.bind("<Button-1>", lambda e, mf=m: self._select_manifest(mf))
-                widget.bind("<Double-Button-1>", lambda e, mf=m: (self._select_manifest(mf), self.download_selected()))
+        total_mb = sum(m.total_size for m in self.manifests) / (1024 * 1024)
+        self.sidebar_storage.configure(text=f"{len(self.manifests)} protected files · {total_mb:.2f} MB")
+
+    def _tree_icon(self, folder: bool = False, extension: str = "") -> tk.PhotoImage | None:
+        if folder:
+            ppm = get_windows_folder_icon_ppm(width=20, height=20)
+            if not ppm:
+                ppm = get_windows_icon_ppm(".folder", width=20, height=20)
+        else:
+            ppm = get_windows_icon_ppm(extension, width=20, height=20)
+            if not ppm:
+                ppm = get_windows_icon_ppm(".bin", width=20, height=20)
+        if not ppm:
+            return None
+        try:
+            image = tk.PhotoImage(data=ppm)
+        except tk.TclError:
+            return None
+        self.tree_icon_refs.append(image)
+        return image
+
+    def _on_tree_scroll(self, first: str, last: str):
+        needs_scrollbar = float(first) > 0.0 or float(last) < 1.0
+        is_visible = self.tree_scrollbar.winfo_ismapped()
+        if needs_scrollbar and not is_visible:
+            self.tree_scrollbar.pack(side="right", fill="y", padx=(0, 2))
+        elif not needs_scrollbar and is_visible:
+            self.tree_scrollbar.pack_forget()
+
+    def _on_tree_select(self, _event=None):
+        selected = self.file_tree.selection()
+        if not selected:
+            return
+        item = self.item_map.get(selected[0])
+        if not item:
+            return
+        if item[0] == "folder":
+            self._select_folder(item[1])
+        else:
+            self._select_manifest(item[1])
+
+    def _on_tree_double_click(self, _event=None):
+        selected = self.file_tree.selection()
+        item = self.item_map.get(selected[0]) if selected else None
+        if not item:
+            return
+        if item[0] == "folder":
+            self._open_folder(item[1])
+        else:
+            self.download_selected()
 
     def _select_folder(self, folder_name: str):
         self.selected_manifest = None
-        self.details_text.configure(
-            text=f"Folder: {folder_name}\n\nDouble-click to open it\nand upload or download files."
-        )
 
     def _select_manifest(self, m: FileManifest):
         self.selected_manifest = m
-        size_mb = m.total_size / (1024 * 1024)
-        info = (
-            f"Name: {m.original_filename}\n"
-            f"Type: {m.category.upper()}\n"
-            f"Size: {size_mb:.2f} MB\n"
-            f"Parts: {len(m.chunks)} x {m.chunk_size // 1024} KB\n"
-            f"SHA-256 checksum:\n{m.total_sha256[:24]}...\n"
-        )
-        if m.archive_contents:
-            info += "\nArchive contents:\n" + "\n".join(f" • {x}" for x in m.archive_contents[:8])
-        self.details_text.configure(text=info)
 
     def upload_dialog(self):
         if self.mode.get() == "FTP" and not self.current_subpath and self.folders:
             messagebox.showinfo(
                 "Choose a folder",
-                f"You are at the router root.\nDouble-click one of these folders ({', '.join(self.folders)}) before uploading."
+                f"You are at the router root.\nDouble-click one of these folders ({', '.join(self.folders)}) before uploading.",
             )
             return
 
@@ -388,10 +648,15 @@ class SmartNASExplorer(tk.Tk):
                         path,
                         chunk_size=chunk_bytes,
                         remote_dir=target_dir,
-                        on_progress=lambda pct, rtt, st, n=name: self.after(0, lambda: (
-                            self.progress.configure(value=pct),
-                            self.status_lbl.configure(text=f"Uploading {n}: {pct:.0f}% | Router: {rtt} ms | {st}")
-                        ))
+                        on_progress=lambda pct, rtt, st, n=name: self.after(
+                            0,
+                            lambda: (
+                                self.progress.configure(value=pct),
+                                self.status_lbl.configure(
+                                    text=f"Uploading {n}: {pct:.0f}% | Router: {rtt} ms | {st}"
+                                ),
+                            ),
+                        ),
                     )
                 self.after(0, lambda: self.status_lbl.configure(text="All files uploaded successfully."))
                 self.refresh_files()
@@ -408,7 +673,9 @@ class SmartNASExplorer(tk.Tk):
             messagebox.showinfo("Select a file", "Select a file in the main window to download it.")
             return
         m = self.selected_manifest
-        save_path = filedialog.asksaveasfilename(title="Save downloaded file", initialfile=m.original_filename)
+        save_path = filedialog.asksaveasfilename(
+            title="Save downloaded file", initialfile=m.original_filename
+        )
         if not save_path:
             return
 
@@ -422,15 +689,23 @@ class SmartNASExplorer(tk.Tk):
                     m,
                     save_path,
                     remote_dir=target_dir,
-                    on_progress=lambda pct, rtt, st: self.after(0, lambda: (
-                        self.progress.configure(value=pct),
-                        self.status_lbl.configure(text=f"{st} ({pct:.0f}%) | {rtt} ms")
-                    ))
+                    on_progress=lambda pct, rtt, st: self.after(
+                        0,
+                        lambda: (
+                            self.progress.configure(value=pct),
+                            self.status_lbl.configure(text=f"{st} ({pct:.0f}%) | {rtt} ms"),
+                        ),
+                    ),
                 )
-                self.after(0, lambda: (
-                    self.status_lbl.configure(text="File downloaded and verified successfully."),
-                    messagebox.showinfo("Download complete", f"'{m.original_filename}' was restored and verified.")
-                ))
+                self.after(
+                    0,
+                    lambda: (
+                        self.status_lbl.configure(text="File downloaded and verified successfully."),
+                        messagebox.showinfo(
+                            "Download complete", f"'{m.original_filename}' was restored and verified."
+                        ),
+                    ),
+                )
             except Exception as e:
                 err_msg = str(e)
                 self.after(0, lambda msg=err_msg: messagebox.showerror("Transfer error", msg))
@@ -466,10 +741,13 @@ class SmartNASExplorer(tk.Tk):
 
             def report_progress(stage: str):
                 percent = completed / total_steps * 100
-                self.after(0, lambda pct=percent, text=stage: (
-                    self.progress.configure(value=pct),
-                    self.status_lbl.configure(text=f"{text} ({pct:.0f}%)"),
-                ))
+                self.after(
+                    0,
+                    lambda pct=percent, text=stage: (
+                        self.progress.configure(value=pct),
+                        self.status_lbl.configure(text=f"{text} ({pct:.0f}%)"),
+                    ),
+                )
 
             try:
                 for chunk in m.chunks:
@@ -484,16 +762,22 @@ class SmartNASExplorer(tk.Tk):
                 backend.delete_path(manifest_path)
                 completed += 1
                 report_progress("Removing file manifest")
-                self.after(0, lambda: (
-                    self.status_lbl.configure(text=f"Deleted '{m.original_filename}'."),
-                    self.refresh_files(),
-                ))
+                self.after(
+                    0,
+                    lambda: (
+                        self.status_lbl.configure(text=f"Deleted '{m.original_filename}'."),
+                        self.refresh_files(),
+                    ),
+                )
             except Exception as e:
                 err_msg = str(e)
-                self.after(0, lambda msg=err_msg: (
-                    self.status_lbl.configure(text=f"Delete failed: {msg}"),
-                    messagebox.showerror("Delete failed", msg),
-                ))
+                self.after(
+                    0,
+                    lambda msg=err_msg: (
+                        self.status_lbl.configure(text=f"Delete failed: {msg}"),
+                        messagebox.showerror("Delete failed", msg),
+                    ),
+                )
 
         threading.Thread(target=worker, daemon=True).start()
 

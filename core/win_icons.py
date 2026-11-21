@@ -1,8 +1,9 @@
+import os
 import sys
 import ctypes
 from ctypes import wintypes
 
-_ICON_PPM_CACHE: dict[str, bytes | None] = {}
+_ICON_PPM_CACHE: dict[tuple[str, int, int], bytes | None] = {}
 
 
 def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes | None:
@@ -14,8 +15,9 @@ def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes 
     if not ext_key.startswith("."):
         ext_key = "." + ext_key
 
-    if ext_key in _ICON_PPM_CACHE:
-        return _ICON_PPM_CACHE[ext_key]
+    cache_key = (ext_key, width, height)
+    if cache_key in _ICON_PPM_CACHE:
+        return _ICON_PPM_CACHE[cache_key]
 
     try:
         class SHFILEINFOW(ctypes.Structure):
@@ -100,7 +102,7 @@ def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes 
             SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
         )
         if not res or not shfi.hIcon:
-            _ICON_PPM_CACHE[ext_key] = None
+            _ICON_PPM_CACHE[cache_key] = None
             return None
 
         hicon = shfi.hIcon
@@ -127,7 +129,7 @@ def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes 
             ctypes.memmove(bits_ptr.value, bg_fill, len(bg_fill))
 
             old_bm = gdi32.SelectObject(hdc_mem, hbm)
-            icon_sz = 32
+            icon_sz = max(12, min(32, width - 4, height - 4))
             user32.DrawIconEx(
                 hdc_mem,
                 (width - icon_sz) // 2,
@@ -149,7 +151,7 @@ def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes 
             rgb[1::3] = raw[1::4]
             rgb[2::3] = raw[0::4]
             ppm = f"P6\n{width} {height}\n255\n".encode("ascii") + bytes(rgb)
-            _ICON_PPM_CACHE[ext_key] = ppm
+            _ICON_PPM_CACHE[cache_key] = ppm
             return ppm
         finally:
             if hbm:
@@ -158,7 +160,7 @@ def get_windows_icon_ppm(ext: str, width: int = 140, height: int = 84) -> bytes 
             user32.ReleaseDC(None, hdc_screen)
             user32.DestroyIcon(hicon)
     except Exception:
-        _ICON_PPM_CACHE[ext_key] = None
+        _ICON_PPM_CACHE[cache_key] = None
         return None 
 
 def get_windows_folder_icon_ppm(width: int = 140, height: int = 84) -> bytes | None:
@@ -166,8 +168,9 @@ def get_windows_folder_icon_ppm(width: int = 140, height: int = 84) -> bytes | N
     if sys.platform != "win32":
         return None
 
-    if "__folder__" in _ICON_PPM_CACHE:
-        return _ICON_PPM_CACHE["__folder__"]
+    cache_key = ("__folder__", width, height)
+    if cache_key in _ICON_PPM_CACHE:
+        return _ICON_PPM_CACHE[cache_key]
 
     try:
         class SHFILEINFOW(ctypes.Structure):
@@ -204,22 +207,26 @@ def get_windows_folder_icon_ppm(width: int = 140, height: int = 84) -> bytes | N
         user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
 
+        shell32.SHGetFileInfoW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(SHFILEINFOW), wintypes.UINT, wintypes.UINT
+        ]
+        shell32.SHGetFileInfoW.restype = ctypes.c_size_t
+
         SHGFI_ICON = 0x000000100
         SHGFI_LARGEICON = 0x000000000
-        SHGFI_USEFILEATTRIBUTES = 0x000000010
         FILE_ATTRIBUTE_DIRECTORY = 0x00000010
         DI_NORMAL = 0x0003
 
         shfi = SHFILEINFOW()
         res = shell32.SHGetFileInfoW(
-            "folder",
+            os.environ.get("WINDIR", r"C:\Windows"),
             FILE_ATTRIBUTE_DIRECTORY,
             ctypes.byref(shfi),
             ctypes.sizeof(shfi),
-            SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
+            SHGFI_ICON | SHGFI_LARGEICON,
         )
         if not res or not shfi.hIcon:
-            _ICON_PPM_CACHE["__folder__"] = None
+            _ICON_PPM_CACHE[cache_key] = None
             return None
 
         hicon = shfi.hIcon
@@ -242,7 +249,18 @@ def get_windows_folder_icon_ppm(width: int = 140, height: int = 84) -> bytes | N
             bg_fill = b"\x26\x25\x25\xff" * (width * height)
             ctypes.memmove(bits_ptr.value, bg_fill, len(bg_fill))
             old_bm = gdi32.SelectObject(hdc_mem, hbm)
-            user32.DrawIconEx(hdc_mem, (width - 32) // 2, (height - 32) // 2, hicon, 32, 32, 0, None, DI_NORMAL)
+            icon_sz = max(12, min(32, width - 4, height - 4))
+            user32.DrawIconEx(
+                hdc_mem,
+                (width - icon_sz) // 2,
+                (height - icon_sz) // 2,
+                hicon,
+                icon_sz,
+                icon_sz,
+                0,
+                None,
+                DI_NORMAL,
+            )
             gdi32.GdiFlush()
             raw = ctypes.string_at(bits_ptr.value, width * height * 4)
             gdi32.SelectObject(hdc_mem, old_bm)
@@ -252,7 +270,7 @@ def get_windows_folder_icon_ppm(width: int = 140, height: int = 84) -> bytes | N
             rgb[1::3] = raw[1::4]
             rgb[2::3] = raw[0::4]
             ppm = f"P6\n{width} {height}\n255\n".encode("ascii") + bytes(rgb)
-            _ICON_PPM_CACHE["__folder__"] = ppm
+            _ICON_PPM_CACHE[cache_key] = ppm
             return ppm
         finally:
             if hbm:
@@ -261,5 +279,5 @@ def get_windows_folder_icon_ppm(width: int = 140, height: int = 84) -> bytes | N
             user32.ReleaseDC(None, hdc_screen)
             user32.DestroyIcon(hicon)
     except Exception:
-        _ICON_PPM_CACHE["__folder__"] = None
+        _ICON_PPM_CACHE[cache_key] = None
         return None
