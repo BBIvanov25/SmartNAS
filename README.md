@@ -42,6 +42,7 @@ The application supports three storage modes:
 
 - File and folder browsing;
 - Upload and download progress;
+- Sequential multi-file upload queue with overall batch progress;
 - Cancelable transfers;
 - Automatic transfer resume;
 - Chunk integrity verification;

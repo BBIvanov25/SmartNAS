@@ -445,7 +445,10 @@ class SmartNASExplorer(tk.Tk):
         )
         self.btn_cancel.pack(side="right", padx=(10, 0))
 
-        self.progress = ttk.Progressbar(transfer_bar, mode="determinate", maximum=100, length=240)
+        self.progress_percent = ttk.Label(transfer_bar, text="0%", style="Panel.TLabel", width=5, anchor="e")
+        self.progress_percent.pack(side="right", padx=(10, 0))
+
+        self.progress = ttk.Progressbar(transfer_bar, mode="determinate", maximum=100, length=320)
         self.progress.pack(side="right")
 
     def _sync_sidebar_states(self):
@@ -785,30 +788,74 @@ class SmartNASExplorer(tk.Tk):
         files = filedialog.askopenfilenames(title="Choose files to upload")
         if not files:
             return
+        files = tuple(files)
         self.btn_cancel.configure(state="normal")
+        self.progress.configure(value=0)
+        self.progress_percent.configure(text="0%")
+        self.status_lbl.configure(text=f"Queued {len(files)} file{'s' if len(files) != 1 else ''} for upload.")
         self.engine = SmartTransferEngine(self._get_backend())
         chunk_bytes = self.chunk_kb.get() * 1024
         target_dir = self.current_subpath
 
         def worker():
             try:
-                for path in files:
+                file_sizes = [os.path.getsize(path) for path in files]
+                total_size = sum(file_sizes)
+                completed_size = 0
+
+                for index, (path, file_size) in enumerate(zip(files, file_sizes), start=1):
                     name = os.path.basename(path)
+
+                    def on_file_progress(
+                        pct,
+                        rtt,
+                        status,
+                        filename=name,
+                        file_index=index,
+                        size=file_size,
+                        completed_before_file=completed_size,
+                    ):
+                        overall_pct = (
+                            (completed_before_file + size * pct / 100) / total_size * 100
+                            if total_size
+                            else ((file_index - 1 + pct / 100) / len(files) * 100)
+                        )
+                        self.after(
+                            0,
+                            self._update_upload_progress,
+                            filename,
+                            file_index,
+                            len(files),
+                            overall_pct,
+                            pct,
+                            len(files) - file_index,
+                            rtt,
+                            status,
+                        )
+
                     self.engine.upload_file(
                         path,
                         chunk_size=chunk_bytes,
                         remote_dir=target_dir,
-                        on_progress=lambda pct, rtt, st, n=name: self.after(
-                            0,
-                            lambda: (
-                                self.progress.configure(value=pct),
-                                self.status_lbl.configure(
-                                    text=f"Uploading {n}: {pct:.0f}% | Router: {rtt} ms | {st}"
-                                ),
-                            ),
+                        on_progress=on_file_progress,
+                    )
+                    completed_size += file_size
+                    overall_pct = completed_size / total_size * 100 if total_size else index / len(files) * 100
+                    self.after(
+                        0,
+                        lambda p=overall_pct: (
+                            self.progress.configure(value=p),
+                            self.progress_percent.configure(text=f"{p:.0f}%"),
                         ),
                     )
-                self.after(0, lambda: self.status_lbl.configure(text="All files uploaded successfully."))
+                self.after(
+                    0,
+                    lambda: (
+                        self.progress.configure(value=100),
+                        self.progress_percent.configure(text="100%"),
+                        self.status_lbl.configure(text="All files uploaded successfully."),
+                    ),
+                )
                 self.refresh_files()
             except Exception as e:
                 err_msg = str(e)
@@ -817,6 +864,26 @@ class SmartNASExplorer(tk.Tk):
                 self.after(0, lambda: self.btn_cancel.configure(state="disabled"))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _update_upload_progress(
+        self,
+        filename: str,
+        file_index: int,
+        file_count: int,
+        overall_pct: float,
+        file_pct: float,
+        queued_count: int,
+        rtt_ms: int,
+        status: str,
+    ):
+        overall_pct = min(overall_pct, 99.9)
+        queue_text = f" | {queued_count} queued" if queued_count else ""
+        self.progress.configure(value=overall_pct)
+        self.progress_percent.configure(text=f"{overall_pct:.0f}%")
+        self.status_lbl.configure(
+            text=f"Uploading {file_index}/{file_count}: {filename} ({file_pct:.0f}%)"
+            f"{queue_text} | Router: {rtt_ms} ms | {status}"
+        )
 
     def download_selected(self):
         if not self.selected_manifest:
@@ -830,6 +897,8 @@ class SmartNASExplorer(tk.Tk):
             return
 
         self.btn_cancel.configure(state="normal")
+        self.progress.configure(value=0)
+        self.progress_percent.configure(text="0%")
         self.engine = SmartTransferEngine(self._get_backend())
         target_dir = self.current_subpath
 
@@ -843,6 +912,7 @@ class SmartNASExplorer(tk.Tk):
                         0,
                         lambda: (
                             self.progress.configure(value=pct),
+                            self.progress_percent.configure(text=f"{pct:.0f}%"),
                             self.status_lbl.configure(text=f"{st} ({pct:.0f}%) | {rtt} ms"),
                         ),
                     ),
