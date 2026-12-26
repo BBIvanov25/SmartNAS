@@ -10,17 +10,17 @@ from storage.folder_backend import FolderStorageBackend
 from core.win_icons import get_windows_icon_ppm, get_windows_folder_icon_ppm
 
 # Minimalist Obsidian Palette
-BG_CANVAS = "#09090b"
-BG_PANEL = "#0e0e11"
-BG_ELEVATED = "#141418"
-BG_HOVER = "#1b1b22"
-BG_SELECTED = "#152238"
-BORDER = "#1e1e24"
+BG_CANVAS = "#191b20"
+BG_PANEL = "#21242a"
+BG_ELEVATED = "#2b2f36"
+BG_HOVER = "#333943"
+BG_SELECTED = "#233f59"
+BORDER = "#383d46"
 TEXT_PRIMARY = "#f4f4f5"
-TEXT_SECONDARY = "#a1a1aa"
-TEXT_MUTED = "#71717a"
-ACCENT = "#3b82f6"
-ACCENT_HOVER = "#2563eb"
+TEXT_SECONDARY = "#c6cbd4"
+TEXT_MUTED = "#9da8b7"
+ACCENT = "#1268bd"
+ACCENT_HOVER = "#1978d0"
 DANGER_BG = "#261316"
 DANGER_FG = "#f87171"
 
@@ -53,13 +53,19 @@ class SmartNASExplorer(tk.Tk):
         self.thumb_refs = []
         self.engine: SmartTransferEngine | None = None
         self.item_map = {}
-        self.tree_icon_refs: list[tk.PhotoImage] = []
+        self.tree_icon_refs = {}
 
         self.source_buttons: dict[str, tuple[tk.Frame, tk.Button, tk.Label]] = {}
         self.filter_buttons: dict[str, tk.Button] = {}
         self.sort_key = "name"
         self.sort_reverse = False
 
+        self.history = []
+        self.future = []
+        self.request_id = 0
+        self.busy = False
+        self.loaded = False
+        self.loading_text = "Loading folder…"
         self._style()
         self._build_layout()
         self._sync_sidebar_states()
@@ -69,7 +75,11 @@ class SmartNASExplorer(tk.Tk):
         self.bind("<F5>", lambda _e: self.refresh_files())
         self.bind("<Escape>", lambda _e: self._clear_search())
         self.bind("<Alt-Up>", lambda _e: self._go_up())
-        self.bind("<Delete>", lambda _e: self.delete_selected())
+        self.file_tree.bind("<Delete>", lambda e: self.delete_selected())
+        self.file_tree.bind("<Return>", lambda e: self._on_tree_double_click())
+        self.bind("<Alt-Left>", lambda e: self._travel(self.history, self.future))
+        self.bind("<Alt-Right>", lambda e: self._travel(self.future, self.history))
+        self.bind("<Alt-p>", lambda e: self._toggle_details())
         self.after(200, self.refresh_files)
 
     def _style(self):
@@ -81,6 +91,8 @@ class SmartNASExplorer(tk.Tk):
         self.option_add("*TCombobox*Listbox*selectBackground", ACCENT)
         self.option_add("*TCombobox*Listbox*selectForeground", "#ffffff")
 
+        s.configure("Nav.TButton", font=("Segoe MDL2 Assets", 12), padding=6,
+                    background=BG_PANEL, borderwidth=0)
         s.configure("TFrame", background=BG_CANVAS)
         s.configure("Panel.TFrame", background=BG_PANEL)
         s.configure("Elevated.TFrame", background=BG_ELEVATED)
@@ -234,17 +246,41 @@ class SmartNASExplorer(tk.Tk):
 
         ttk.Label(top_bar, text="SmartNAS Explorer", style="Brand.TLabel").pack(side="left", padx=(0, 18))
 
-        self.btn_up = ttk.Button(top_bar, text="↑ Up", command=self._go_up, state="disabled", width=6)
-        self.btn_up.pack(side="left", padx=(0, 6))
+        def nav(icon, action):
+            button = ttk.Button(top_bar, text=icon, width=2, style="Nav.TButton", command=action)
+            button.pack(side="left", padx=2)
+            return button
 
-        addr_entry = ttk.Entry(top_bar, textvariable=self.address_var, state="readonly", font=("Consolas", 9))
-        addr_entry.pack(side="left", fill="x", expand=True, padx=(0, 14))
+        self.back = nav("\ue72b", lambda: self._travel(self.history, self.future))
+        self.forward = nav("\ue72a", lambda: self._travel(self.future, self.history))
+        self.btn_up = nav("\ue74a", self._go_up)
+        nav("\ue72c", self.refresh_files)
+        self.address = ttk.Entry(top_bar, textvariable=self.address_var, state="readonly", font=("Segoe UI", 10))
+        self.address.pack(side="left", expand=True, fill="x", padx=12)
+        ttk.Label(top_bar, text="Search", style="Panel.TLabel").pack(side="left", padx=8)
+        self.search_entry = ttk.Entry(top_bar, textvariable=self.search_var, width=24, font=("Segoe UI", 10))
+        self.search_entry.pack(side="left")
+        self.search_var.trace_add("write", lambda *_: self._render_grid())
+        nav("\ue711", self._clear_search)
+        self._hairline(self).pack(fill="x")
 
-        ttk.Button(top_bar, text="Upload files", style="Accent.TButton", command=self.upload_dialog).pack(
-            side="right", padx=(8, 0)
-        )
-        ttk.Button(top_bar, text="Connection", command=self.open_connection_dialog).pack(side="right")
+        bar = ttk.Frame(self, style="Panel.TFrame", padding=(16, 8))
+        bar.pack(fill="x")
+        self.upload = ttk.Button(bar, text="↑  Upload files", style="Accent.TButton", command=self.upload_dialog)
+        self.download = ttk.Button(bar, text="↓  Download", command=self.download_selected)
+        self.delete = ttk.Button(bar, text="Delete", style="Danger.TButton", command=self.delete_selected)
+        for button in (self.upload, self.download, self.delete):
+            button.pack(side="left", padx=(0, 8))
+        self._hairline(bar, "vertical").pack(side="left", fill="y", padx=10)
+        chunk_box = ttk.Combobox(bar, values=["512 KB", "1024 KB", "2048 KB"], width=9, state="readonly")
+        chunk_box.current(1)
+        chunk_box.bind("<<ComboboxSelected>>", lambda _e: self.chunk_kb.set(int(chunk_box.get().split()[0])))
+        ttk.Label(bar, text="Part size", style="Panel.TLabel").pack(side="left", padx=(0, 6))
+        chunk_box.pack(side="left")
 
+        ttk.Button(bar, text="Connection", command=self.open_connection_dialog).pack(side="right")
+        self.toggle = ttk.Button(bar, text="Hide details", command=self._toggle_details)
+        self.toggle.pack(side="right", padx=8)
         self._hairline(self).pack(fill="x")
 
         # 2. Main 3-Pane Body
@@ -252,7 +288,7 @@ class SmartNASExplorer(tk.Tk):
         body.pack(fill="both", expand=True)
 
         # Left Sidebar
-        sidebar = ttk.Frame(body, style="Panel.TFrame", width=232, padding=(12, 16))
+        sidebar = ttk.Frame(body, style="Panel.TFrame", width=198, padding=(12, 16))
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
 
@@ -285,16 +321,20 @@ class SmartNASExplorer(tk.Tk):
             self.source_buttons[mode_val] = (row, btn, tag)
 
         ttk.Label(sidebar, text="Filter by file type", style="Muted.TLabel").pack(anchor="w", padx=6, pady=(20, 6))
+        extensions = {"video": ".mp4", "image": ".png", "archive": ".zip", "document": ".txt"}
         for label, cat in [
             ("All items", "all"),
             ("Videos", "video"),
             ("Images", "image"),
-            ("Archives (.zip / .rar / .7z)", "archive"),
+            ("Archives", "archive"),
             ("Documents & other", "document"),
         ]:
+            icon = self._tree_icon(folder=cat == "all", extension=extensions.get(cat, ""))
             btn = tk.Button(
                 sidebar,
-                text=label,
+                image=icon or "",
+                compound="left",
+                text="   " + label,
                 anchor="w",
                 bg=BG_PANEL,
                 fg=TEXT_SECONDARY,
@@ -323,28 +363,12 @@ class SmartNASExplorer(tk.Tk):
         center_wrap = ttk.Frame(body, style="TFrame")
         center_wrap.pack(side="left", fill="both", expand=True)
 
-        list_bar = ttk.Frame(center_wrap, style="TFrame", padding=(14, 8))
-        list_bar.pack(fill="x")
-
-        ttk.Button(list_bar, text="Download", command=self.download_selected).pack(side="left", padx=(0, 6))
-        ttk.Button(list_bar, text="Delete", style="Danger.TButton", command=self.delete_selected).pack(
-            side="left", padx=(0, 6)
-        )
-        ttk.Button(list_bar, text="Refresh", command=self.refresh_files).pack(side="left")
-
-        search_entry = ttk.Entry(list_bar, textvariable=self.search_var, width=22)
-        search_entry.pack(side="right")
-        search_entry.bind("<KeyRelease>", lambda _e: self._render_grid())
-        ttk.Label(list_bar, text="Search", foreground=TEXT_MUTED).pack(side="right", padx=(12, 6))
-        ttk.Button(list_bar, text="×", width=2, command=self._clear_search).pack(side="right", padx=(4, 0))
-        self.search_entry = search_entry
-
-        chunk_box = ttk.Combobox(list_bar, values=["512 KB", "1024 KB", "2048 KB"], width=9, state="readonly")
-        chunk_box.current(1)
-        chunk_box.bind("<<ComboboxSelected>>", lambda _e: self.chunk_kb.set(int(chunk_box.get().split()[0])))
-        chunk_box.pack(side="right")
-        ttk.Label(list_bar, text="Part size", foreground=TEXT_MUTED).pack(side="right", padx=(0, 6))
-
+        header = ttk.Frame(center_wrap, padding=(18, 12))
+        header.pack(fill="x")
+        self.count = ttk.Label(header, foreground=TEXT_MUTED)
+        self.count.pack(side="right")
+        self.heading = ttk.Label(header, font=("Segoe UI", 14, "bold"))
+        self.heading.pack(side="left", fill="x", expand=True)
         self._hairline(center_wrap).pack(fill="x")
 
         table_frame = ttk.Frame(center_wrap, style="TFrame")
@@ -355,28 +379,31 @@ class SmartNASExplorer(tk.Tk):
             table_frame, columns=columns, show=("tree", "headings"), selectmode="browse"
         )
         self.file_tree.heading("#0", text="Name", anchor="w", command=lambda: self._sort_grid("name"))
-        self.file_tree.column("#0", width=340, anchor="w", stretch=True)
+        self.file_tree.column("#0", width=175, minwidth=96, anchor="w", stretch=True)
         for col, title, width, anchor in [
             ("type", "Type", 90, "w"),
             ("parts", "Parts", 110, "e"),
             ("size", "Size", 95, "e"),
         ]:
             self.file_tree.heading(col, text=title, anchor=anchor, command=lambda c=col: self._sort_grid(c))
-            self.file_tree.column(col, width=width, anchor=anchor)
+            self.file_tree.column(col, width=width, minwidth=width, stretch=False, anchor=anchor)
 
         self.file_tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.file_tree.bind("<Double-1>", self._on_tree_double_click)
+        self.file_tree.bind("<Button-3>", self._context_menu)
         self.tree_scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.file_tree.yview)
         self.file_tree.configure(yscrollcommand=self._on_tree_scroll)
         self.file_tree.pack(side="left", fill="both", expand=True, padx=(6, 0))
         self.tree_scrollbar.pack_forget()
 
-        self._hairline(body, orient="vertical").pack(side="right", fill="y")
-
-        # Right details pane
-        details = ttk.Frame(body, style="Panel.TFrame", width=320, padding=(14, 14))
+        self.empty = tk.Label(table_frame, bg=BG_CANVAS, fg=TEXT_SECONDARY,
+                              font=("Segoe UI", 11), justify="center", wraplength=355)
+        self.divider = self._hairline(body, "vertical")
+        self.divider.pack(side="right", fill="y")
+        self.details = details = ttk.Frame(body, style="Panel.TFrame", width=320, padding=14)
         details.pack(side="right", fill="y")
         details.pack_propagate(False)
+        ttk.Label(details, text="Details", style="Brand.TLabel").pack(anchor="w", pady=(0, 12))
 
         self.preview_border = tk.Frame(
             details,
@@ -390,7 +417,7 @@ class SmartNASExplorer(tk.Tk):
         self.preview_border.pack_propagate(False)
         self.preview_label = tk.Label(
             self.preview_border,
-            text="Pick an item for more details",
+            text="Select an item to see its details",
             bg=BG_ELEVATED,
             fg=TEXT_MUTED,
             font=("Segoe UI", 9),
@@ -451,33 +478,49 @@ class SmartNASExplorer(tk.Tk):
         transfer_bar.pack(fill="x", side="bottom")
 
         self.status_lbl = ttk.Label(transfer_bar, text="Ready", style="Panel.TLabel")
-        self.status_lbl.pack(side="left")
+        self.status_lbl.pack(side="left", fill="x", expand=True)
+        self.status_lbl.configure(width=1, anchor="w")
 
         self.btn_cancel = ttk.Button(
-            transfer_bar, text="Cancel upload", command=self._cancel_transfer, state="disabled"
+            transfer_bar, text="Cancel", command=self._cancel_transfer, state="disabled"
         )
-        self.btn_cancel.pack(side="right", padx=(10, 0))
 
         self.progress_percent = ttk.Label(transfer_bar, text="0%", style="Panel.TLabel", width=5, anchor="e")
-        self.progress_percent.pack(side="right", padx=(10, 0))
 
         self.progress = ttk.Progressbar(transfer_bar, mode="determinate", maximum=100, length=320)
-        self.progress.pack(side="right")
+        self._set_busy(False)
+
+    def _toggle_details(self):
+        if self.details.winfo_manager():
+            self.details.pack_forget()
+            self.divider.pack_forget()
+            self.toggle.configure(text="Show details")
+        else:
+            self.divider.pack(side="right", fill="y")
+            self.details.pack(side="right", fill="y")
+            self.toggle.configure(text="Hide details")
+
+    def _actions(self):
+        ready = self.loaded and not self.busy
+        self.upload.configure(state="normal" if ready else "disabled")
+        for button in (self.download, self.delete):
+            button.configure(state="normal" if ready and self.selected_manifest else "disabled")
+
 
     def _sync_sidebar_states(self):
         active_mode = self.mode.get()
         for m, (row, btn, tag) in self.source_buttons.items():
             is_active = m == active_mode
-            bg = BG_HOVER if is_active else BG_PANEL
+            bg = BG_SELECTED if is_active else BG_PANEL
             row.configure(bg=bg)
             btn.configure(bg=bg, fg=TEXT_PRIMARY if is_active else TEXT_SECONDARY)
-            tag.configure(bg=bg, fg=ACCENT if is_active else TEXT_MUTED)
+            tag.configure(bg=bg, fg="#78c5ff" if is_active else TEXT_MUTED)
 
         active_cat = self.filter_cat.get()
         for c, btn in self.filter_buttons.items():
             is_active = c == active_cat
             btn.configure(
-                bg=BG_HOVER if is_active else BG_PANEL,
+                bg=BG_SELECTED if is_active else BG_PANEL,
                 fg=TEXT_PRIMARY if is_active else TEXT_SECONDARY,
             )
 
@@ -492,7 +535,6 @@ class SmartNASExplorer(tk.Tk):
 
     def _clear_search(self):
         self.search_var.set("")
-        self._render_grid()
         if hasattr(self, "search_entry"):
             self.search_entry.focus_set()
 
@@ -514,6 +556,9 @@ class SmartNASExplorer(tk.Tk):
             self.address_var.set(f"{os.path.abspath(self.local_dir.get())}\\{sub}" if sub else os.path.abspath(self.local_dir.get()))
         else:
             self.address_var.set(sub)
+        self.back.configure(state="normal" if self.history else "disabled")
+        self.forward.configure(state="normal" if self.future else "disabled")
+        self.address.xview_moveto(1)
         self.btn_up.configure(state="normal" if self.current_subpath else "disabled")
 
     def _get_backend(self):
@@ -531,28 +576,46 @@ class SmartNASExplorer(tk.Tk):
 
     def _switch_source(self, mode_val: str):
         self.mode.set(mode_val)
-        self.current_subpath = ""
+        self.history.clear()
+        self.future.clear()
+        self._navigate("", False)
+
+    def _travel(self, source, destination):
+        if source:
+            destination.append(self.current_subpath)
+            self._navigate(source.pop(), False)
+
+    def _navigate(self, path, remember=True):
+        if remember:
+            self.history.append(self.current_subpath)
+            self.future.clear()
+        self.current_subpath = path
+        self.filter_cat.set("all")
+        self.search_var.set("")
         self._sync_sidebar_states()
-        self._update_address_bar()
         self.refresh_files()
 
-    def _open_folder(self, folder_name: str):
-        self.current_subpath = f"{self.current_subpath}/{folder_name}".strip("/")
-        self._update_address_bar()
-        self.refresh_files()
+    def _open_folder(self, folder_name):
+        self._navigate(f"{self.current_subpath}/{folder_name}".strip("/"))
 
     def _go_up(self):
-        if not self.current_subpath:
-            return
-        parts = self.current_subpath.split("/")
-        self.current_subpath = "/".join(parts[:-1])
-        self._update_address_bar()
-        self.refresh_files()
+        if self.current_subpath:
+            self._navigate(self.current_subpath.rpartition("/")[0])
 
     def open_connection_dialog(self):
+        settings = (self.ftp_host, self.ftp_port, self.ftp_user, self.ftp_pass, self.ftp_base, self.local_dir)
+        original = [var.get() for var in settings]
+
+        def cancel():
+            for var, value in zip(settings, original):
+                var.set(value)
+            win.destroy()
+
         win = tk.Toplevel(self)
+        win.protocol("WM_DELETE_WINDOW", cancel)
+        win.bind("<Escape>", lambda e: cancel())
         win.title("Connection settings")
-        win.geometry("470x390")
+        win.minsize(500, 390)
         win.resizable(False, False)
         win.configure(bg=BG_PANEL)
         win.transient(self)
@@ -599,10 +662,8 @@ class SmartNASExplorer(tk.Tk):
         ttk.Button(local_row, text="Browse", command=browse_local).pack(side="right")
 
         def save_and_reload():
-            self.current_subpath = ""
-            self._update_address_bar()
             win.destroy()
-            self.refresh_files()
+            self._switch_source(self.mode.get())
 
         actions = ttk.Frame(wrap, style="Panel.TFrame")
         actions.pack(fill="x", side="bottom")
@@ -615,7 +676,7 @@ class SmartNASExplorer(tk.Tk):
         ttk.Button(actions, text="Save and refresh", style="Accent.TButton", command=save_and_reload).pack(
             side="right"
         )
-        ttk.Button(actions, text="Cancel", command=win.destroy).pack(side="right", padx=(0, 8))
+        ttk.Button(actions, text="Cancel", command=cancel).pack(side="right", padx=(0, 8))
 
     def _test_ftp_connection(self, parent):
         def worker():
@@ -636,39 +697,47 @@ class SmartNASExplorer(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     def refresh_files(self):
-        self.status_lbl.configure(text="Loading folders and files...")
+        self.request_id += 1
+        request = self.request_id
         sub = self.current_subpath
+        self._update_address_bar()
+        self.loaded = False
+        self.loading_text = "Loading folder…"
+        self.folders, self.manifests = [], []
+        self.status_lbl.configure(text=self.loading_text)
+        self._render_grid()
+
+        def finish(folders, files, error=None):
+            if request != self.request_id:
+                return
+            self.loaded = error is None
+            self.loading_text = "Storage unavailable\nCheck Connection and refresh."
+            self.folders, self.manifests = folders, files
+            self._render_grid()
+            self.status_lbl.configure(text=error or f"{len(folders)} folders  •  {len(files)} files")
+
+        try:
+            backend = self._get_backend()
+        except Exception as exc:
+            finish([], [], str(exc))
+            return
 
         def worker():
             try:
-                backend = self._get_backend()
                 folders, names = backend.list_items(sub)
                 prefix = f"{sub}/" if sub else ""
-                loaded = [FileManifest.from_bytes(backend.download_bytes(f"{prefix}{n}")) for n in names]
-                self.folders = folders
-                self.manifests = loaded
-                self.selected_manifest = None
-                self.after(0, self._render_grid)
-                self.after(0, self._clear_details)
-                self.after(
-                    0,
-                    lambda: self.status_lbl.configure(
-                        text=f"Found {len(folders)} folders and {len(loaded)} protected files."
-                    ),
-                )
-            except Exception as e:
-                err_msg = str(e)
-                self.after(
-                    0, lambda msg=err_msg: self.status_lbl.configure(text=f"Could not connect to storage: {msg}")
-                )
+                files = [FileManifest.from_bytes(backend.download_bytes(prefix + n)) for n in names]
+                self.after(0, finish, folders, files)
+            except Exception as exc:
+                self.after(0, finish, [], [], str(exc))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _render_grid(self):
+        self._clear_details()
         for item in self.file_tree.get_children():
             self.file_tree.delete(item)
         self.item_map.clear()
-        self.tree_icon_refs.clear()
         query = self.search_var.get().strip().lower()
         cat = self.filter_cat.get()
 
@@ -698,7 +767,6 @@ class SmartNASExplorer(tk.Tk):
             )
 
         for m in filtered_files:
-            size_mb = m.total_size / (1024 * 1024)
             iid = f"file:{m.original_filename}"
             self.item_map[iid] = ("file", m)
             self.file_tree.insert(
@@ -710,12 +778,25 @@ class SmartNASExplorer(tk.Tk):
                 values=(
                     m.category.title(),
                     f"{len(m.chunks)} × {m.chunk_size // 1024} KB",
-                    f"{size_mb:.2f} MB",
+                    self._format_size(m.total_size),
                 ),
             )
 
-        total_mb = sum(m.total_size for m in self.manifests) / (1024 * 1024)
-        self.sidebar_storage.configure(text=f"{len(self.manifests)} protected files · {total_mb:.2f} MB")
+        total = sum(m.total_size for m in self.manifests)
+        self.sidebar_storage.configure(text=f"This folder  •  {self._format_size(total)}")
+        n = len(self.item_map)
+        self.count.configure(text=f"{n} item" + ("" if n == 1 else "s"))
+        root = "Local folder" if self.mode.get() == "FOLDER" else "Router (FTP)"
+        self.heading.configure(text=self.current_subpath.split("/")[-1] or root)
+        for key in ("name", "type", "parts", "size"):
+            arrow = ("  ▼" if self.sort_reverse else "  ▲") if key == self.sort_key else ""
+            self.file_tree.heading("#0" if key == "name" else key, text=key.title() + arrow)
+        if n:
+            self.empty.place_forget()
+        else:
+            hint = "No matching items\nTry another search or file type." if query or cat != "all" else "This folder is empty\nUpload files to get started."
+            self.empty.configure(text=hint if self.loaded else self.loading_text)
+            self.empty.place(relx=.5, rely=.46, anchor="center")
 
     def _sort_grid(self, key: str):
         if self.sort_key == key:
@@ -726,6 +807,9 @@ class SmartNASExplorer(tk.Tk):
         self._render_grid()
 
     def _tree_icon(self, folder: bool = False, extension: str = "") -> tk.PhotoImage | None:
+        key = (folder, extension.lower())
+        if key in self.tree_icon_refs:
+            return self.tree_icon_refs[key]
         if folder:
             ppm = get_windows_folder_icon_ppm(width=20, height=20)
             if not ppm:
@@ -740,7 +824,7 @@ class SmartNASExplorer(tk.Tk):
             image = tk.PhotoImage(data=ppm)
         except tk.TclError:
             return None
-        self.tree_icon_refs.append(image)
+        self.tree_icon_refs[key] = image
         return image
 
     def _on_tree_scroll(self, first: str, last: str):
@@ -750,6 +834,33 @@ class SmartNASExplorer(tk.Tk):
             self.tree_scrollbar.pack(side="right", fill="y", padx=(0, 2))
         elif not needs_scrollbar and is_visible:
             self.tree_scrollbar.pack_forget()
+
+    def _context_menu(self, event):
+        tree = self.file_tree
+        row = tree.identify_row(event.y)
+        menu = tk.Menu(self, tearoff=False)
+        if row:
+            tree.focus_set()
+            tree.focus(row)
+            tree.selection_set(row)
+            self._on_tree_select()
+            if self.item_map[row][0] == "folder":
+                menu.add_command(label="Open", command=self._on_tree_double_click)
+            else:
+                state = "disabled" if self.busy else "normal"
+                menu.add_command(label="Download…", command=self.download_selected, state=state)
+                menu.add_command(label="Copy SHA-256", command=self._copy_sha256)
+                menu.add_separator()
+                menu.add_command(label="Delete…", command=self.delete_selected, state=state)
+        else:
+            menu.add_command(label="Upload files…", command=self.upload_dialog,
+                             state="normal" if self.loaded and not self.busy else "disabled")
+            menu.add_command(label="Refresh", command=self.refresh_files)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+            menu.destroy()
 
     def _on_tree_select(self, _event=None):
         selected = self.file_tree.selection()
@@ -764,6 +875,8 @@ class SmartNASExplorer(tk.Tk):
             self._select_manifest(item[1])
 
     def _on_tree_double_click(self, _event=None):
+        if _event and not self.file_tree.identify_row(_event.y):
+            return
         selected = self.file_tree.selection()
         item = self.item_map.get(selected[0]) if selected else None
         if not item:
@@ -776,9 +889,13 @@ class SmartNASExplorer(tk.Tk):
     def _select_folder(self, folder_name: str):
         self.selected_manifest = None
         self._clear_details()
+        self.preview_label.configure(text="Folder\nDouble-click to open")
+        self.detail_name.configure(text=folder_name)
+        self.detail_name.pack(anchor="w")
 
     def _select_manifest(self, m: FileManifest):
         self.selected_manifest = m
+        self._actions()
         self._show_details(m)
 
     def _format_size(self, size_bytes: int) -> str:
@@ -807,6 +924,8 @@ class SmartNASExplorer(tk.Tk):
         self.archive_list.configure(state="disabled")
 
     def _clear_details(self):
+        self.selected_manifest = None
+        self._actions()
         self.detail_name.configure(text="")
         self.detail_name.pack_forget()
         for value in self.detail_rows.values():
@@ -816,7 +935,7 @@ class SmartNASExplorer(tk.Tk):
         self.archive_label.pack_forget()
         self.archive_border.pack_forget()
         self.preview_border.pack(fill="x", pady=(0, 12))
-        self.preview_label.configure(image="", text="Pick an item for more details")
+        self.preview_label.configure(image="", text="Select an item to see its details")
         self.preview_label.image = None
         self._set_archive_contents([])
 
@@ -826,8 +945,15 @@ class SmartNASExplorer(tk.Tk):
         self.detail_name.pack(anchor="w", pady=(0, 10))
         for row in self.detail_row_widgets.values():
             row.pack(fill="x", pady=2)
-        self.archive_label.pack(anchor="w", pady=(10, 4))
-        self.archive_border.pack(fill="both", expand=True)
+        self.archive_label.pack_forget()
+        self.archive_border.pack_forget()
+        if m.category == "archive":
+            self.archive_label.pack(anchor="w", pady=(10, 4))
+            self.archive_border.pack(fill="both", expand=True)
+        if not m.width or not m.height:
+            self.detail_row_widgets["dimensions"].pack_forget()
+        if not m.duration_seconds:
+            self.detail_row_widgets["duration"].pack_forget()
         self.detail_rows["type"].configure(text=ext.lstrip(".").upper() or "Unknown")
         self.detail_rows["size"].configure(text=self._format_size(m.total_size))
         dimensions = f"{m.width} × {m.height}" if m.width and m.height else "Not available"
@@ -859,6 +985,8 @@ class SmartNASExplorer(tk.Tk):
         self.preview_label.image = preview
 
     def upload_dialog(self):
+        if self.busy or not self.loaded:
+            return
         if self.mode.get() == "FTP" and not self.current_subpath and self.folders:
             messagebox.showinfo(
                 "Choose a folder",
@@ -870,11 +998,12 @@ class SmartNASExplorer(tk.Tk):
         if not files:
             return
         files = tuple(files)
-        self.btn_cancel.configure(state="normal")
+
         self.progress.configure(value=0)
         self.progress_percent.configure(text="0%")
         self.status_lbl.configure(text=f"Queued {len(files)} file{'s' if len(files) != 1 else ''} for upload.")
         self.engine = SmartTransferEngine(self._get_backend())
+        self._set_busy(True)
         chunk_bytes = self.chunk_kb.get() * 1024
         target_dir = self.current_subpath
 
@@ -937,12 +1066,12 @@ class SmartNASExplorer(tk.Tk):
                         self.status_lbl.configure(text="All files uploaded successfully."),
                     ),
                 )
-                self.refresh_files()
+                self.after(0, self.refresh_files)
             except Exception as e:
                 err_msg = str(e)
                 self.after(0, lambda msg=err_msg: self.status_lbl.configure(text=msg))
             finally:
-                self.after(0, lambda: self.btn_cancel.configure(state="disabled"))
+                self.after(0, self._set_busy, False)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -967,6 +1096,8 @@ class SmartNASExplorer(tk.Tk):
         )
 
     def download_selected(self):
+        if self.busy or not self.loaded:
+            return
         if not self.selected_manifest:
             messagebox.showinfo("Select a file", "Select a file in the main window to download it.")
             return
@@ -977,10 +1108,11 @@ class SmartNASExplorer(tk.Tk):
         if not save_path:
             return
 
-        self.btn_cancel.configure(state="normal")
+
         self.progress.configure(value=0)
         self.progress_percent.configure(text="0%")
         self.engine = SmartTransferEngine(self._get_backend())
+        self._set_busy(True)
         target_dir = self.current_subpath
 
         def worker():
@@ -1011,11 +1143,13 @@ class SmartNASExplorer(tk.Tk):
                 err_msg = str(e)
                 self.after(0, lambda msg=err_msg: messagebox.showerror("Transfer error", msg))
             finally:
-                self.after(0, lambda: self.btn_cancel.configure(state="disabled"))
+                self.after(0, self._set_busy, False)
 
         threading.Thread(target=worker, daemon=True).start()
 
     def delete_selected(self):
+        if self.busy or not self.loaded:
+            return
         if not self.selected_manifest:
             messagebox.showinfo("Select a file", "Select a file in the main window to delete it.")
             return
@@ -1034,6 +1168,7 @@ class SmartNASExplorer(tk.Tk):
         prefix = f"{target_dir.strip('/')}/" if target_dir.strip("/") else ""
         chunks_prefix = f"{prefix}{m.chunks_folder}"
         manifest_path = f"{prefix}{m.original_filename}.manifest.json"
+        self._set_busy(True)
         total_steps = len(m.chunks) + 2
         self.progress.configure(value=0)
 
@@ -1046,7 +1181,8 @@ class SmartNASExplorer(tk.Tk):
                     0,
                     lambda pct=percent, text=stage: (
                         self.progress.configure(value=pct),
-                        self.status_lbl.configure(text=f"{text} ({pct:.0f}%)"),
+                        self.progress_percent.configure(text=f"{pct:.0f}%"),
+                        self.status_lbl.configure(text=text),
                     ),
                 )
 
@@ -1079,8 +1215,25 @@ class SmartNASExplorer(tk.Tk):
                         messagebox.showerror("Delete failed", msg),
                     ),
                 )
+            finally:
+                self.after(0, self._set_busy, False)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _set_busy(self, busy):
+        if busy:
+            self.btn_cancel.pack(side="right", padx=(10, 0))
+            self.progress_percent.configure(text="0%")
+            self.progress_percent.pack(side="right", padx=(10, 0))
+            self.progress.pack(side="right")
+        else:
+            for widget in (self.btn_cancel, self.progress_percent, self.progress):
+                widget.pack_forget()
+        self.busy = busy
+        if not busy:
+            self.engine = None
+        self.btn_cancel.configure(state="normal" if self.engine else "disabled")
+        self._actions()
 
     def _cancel_transfer(self):
         if self.engine:

@@ -1,5 +1,7 @@
 import os
 import math
+import tempfile
+from pathlib import Path
 import time
 import hashlib
 from typing import Callable, Optional
@@ -53,6 +55,7 @@ class SmartTransferEngine:
 
                 already_uploaded = (
                     existing_chunks.get(chunk_name) == len(chunk)
+                    and sha256_bytes(self.backend.download_bytes(remote_path)) == c_hash
                     if existing_chunks
                     else False
                 )
@@ -112,22 +115,29 @@ class SmartTransferEngine:
         total = len(manifest.chunks)
         prefix = f"{remote_dir.strip('/')}/" if remote_dir.strip("/") else ""
 
-        with open(save_path, "wb") as out:
-            for idx, ch in enumerate(manifest.chunks):
-                if self.cancel_flag:
-                    raise InterruptedError("Download cancelled.")
+        # Keep the destination intact until all parts and the full file verify.
+        destination = Path(save_path).absolute()
+        with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+            temporary = Path(staging) / "download.part"
+            with open(temporary, "wb") as out:
+                for idx, ch in enumerate(manifest.chunks):
+                    if self.cancel_flag:
+                        raise InterruptedError("Download cancelled.")
 
-                t0 = time.time()
-                data = self.backend.download_bytes(f"{prefix}{manifest.chunks_folder}/{ch['name']}")
-                rtt_ms = int((time.time() - t0) * 1000)
+                    t0 = time.time()
+                    data = self.backend.download_bytes(f"{prefix}{manifest.chunks_folder}/{ch['name']}")
+                    rtt_ms = int((time.time() - t0) * 1000)
 
-                if sha256_bytes(data) != ch["sha256"]:
-                    raise ValueError(f"Corrupted part {ch['name']} — SHA-256 does not match.")
+                    if sha256_bytes(data) != ch["sha256"]:
+                        raise ValueError(f"Corrupted part {ch['name']} — SHA-256 does not match.")
 
-                out.write(data)
-                assembled_hash.update(data)
-                if on_progress:
-                    on_progress(((idx + 1) / total) * 100, rtt_ms, f"Restoring part {idx + 1}/{total}")
+                    out.write(data)
+                    assembled_hash.update(data)
+                    if on_progress:
+                        on_progress(((idx + 1) / total) * 100, rtt_ms, f"Restoring part {idx + 1}/{total}")
 
-        if assembled_hash.hexdigest() != manifest.total_sha256:
-            raise ValueError("The restored file is corrupted.")
+            if assembled_hash.hexdigest() != manifest.total_sha256:
+                raise ValueError("The restored file is corrupted.")
+            if self.cancel_flag:
+                raise InterruptedError("Download cancelled.")
+            os.replace(temporary, destination)
