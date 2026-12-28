@@ -1,0 +1,94 @@
+name: Build SmartNAS v1.1.0
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release-v1.1.0.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: smartnas-v1.1.0
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    env:
+      VERSION: 1.1.0
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Build portable executable
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: -r requirements.txt pyinstaller
+          python -c "import cv2, tkinter; from PIL import Image"
+          python -m PyInstaller --noconfirm --clean --windowed --onefile --name SmartNAS-Portable-v$env:VERSION-x64 main.py
+      - name: Build per-user installer
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path -LiteralPath $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          $script = @"
+          [Setup]
+          AppId=SmartNASExplorer
+          AppName=SmartNAS Explorer
+          AppVersion=$env:VERSION
+          DefaultDirName={localappdata}\Programs\SmartNAS Explorer
+          DefaultGroupName=SmartNAS Explorer
+          PrivilegesRequired=lowest
+          ArchitecturesAllowed=x64compatible
+          OutputDir=dist
+          OutputBaseFilename=SmartNAS-Setup-v$env:VERSION-x64
+          Compression=lzma2
+          UninstallDisplayIcon={app}\SmartNAS.exe
+
+          [Files]
+          Source: "dist\SmartNAS-Portable-v$env:VERSION-x64.exe"; DestDir: "{app}"; DestName: "SmartNAS.exe"; Flags: ignoreversion
+
+          [Icons]
+          Name: "{userprograms}\SmartNAS Explorer"; Filename: "{app}\SmartNAS.exe"; WorkingDir: "{app}"
+          "@
+          Set-Content -LiteralPath setup.iss -Value $script -Encoding utf8BOM
+          & $compiler setup.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+      - name: Verify install, startup, and uninstall
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'SmartNAS install test'
+          $installer = "dist\SmartNAS-Setup-v$env:VERSION-x64.exe"
+          $setup = Start-Process $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$installDir`"" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Setup exited with code $($setup.ExitCode)" }
+          $portable = (Resolve-Path "dist\SmartNAS-Portable-v$env:VERSION-x64.exe").Path
+          $installed = Join-Path $installDir 'SmartNAS.exe'
+          if ((Get-FileHash $portable).Hash -ne (Get-FileHash $installed).Hash) {
+            throw 'The installed executable differs from the portable build'
+          }
+          $app = Start-Process $installed -WorkingDirectory $installDir -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "SmartNAS exited with code $($app.ExitCode)" }
+            } until ((Test-Path (Join-Path $installDir 'router_usb_disk')) -or (Get-Date) -ge $deadline)
+            if (!(Test-Path (Join-Path $installDir 'router_usb_disk'))) { throw 'SmartNAS failed to initialize local storage' }
+          } finally {
+            if (!$app.HasExited) { taskkill /PID $app.Id /T /F }
+          }
+          $uninstall = Start-Process (Join-Path $installDir 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path $installed)) { throw 'Uninstall failed' }
+      - name: Publish both downloads
+        shell: pwsh
+        run: |
+          $tag = "v$env:VERSION"
+          gh release create $tag "dist/SmartNAS-Portable-$tag-x64.exe" "dist/SmartNAS-Setup-$tag-x64.exe" --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "SmartNAS $env:VERSION" --latest --notes "Windows x64 release. The portable executable runs without installation. Setup installs SmartNAS Explorer for the current user. This update adds back and forward navigation, file context menus, improved transfer progress, and download staging with chunk integrity verification."
