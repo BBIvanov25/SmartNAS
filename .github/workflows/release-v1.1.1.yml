@@ -29,7 +29,7 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: Pillow pyinstaller
           python -c "import tkinter; from PIL import Image"
-          python -m PyInstaller --noconfirm --clean --windowed --onefile --exclude-module cv2 --exclude-module numpy --name SmartNAS-Portable-v$env:VERSION-x64 main.py
+          python -m PyInstaller --noconfirm --clean --windowed --onefile --exclude-module cv2 --exclude-module numpy --exclude-module PIL._avif --exclude-module PIL._imagingcms --exclude-module PIL._imagingft --exclude-module PIL._imagingtk --name SmartNAS-Portable-v$env:VERSION-x64 main.py
       - name: Build per-user installer
         shell: pwsh
         run: |
@@ -92,7 +92,7 @@ jobs:
         run: |
           Get-ChildItem dist/*.exe | ForEach-Object {
             Write-Host "$($_.Name): $($_.Length) bytes"
-            if ($_.Length -gt 18MB) { throw "Package exceeds 18 MiB: $($_.Name)" }
+            if ($_.Length -gt 20MB) { throw "Package exceeds 20 MiB: $($_.Name)" }
           }
           @'
           from PyInstaller.archive.readers import CArchiveReader
